@@ -17,7 +17,7 @@ Experimental research prototype for **asymmetric adaptive authority** in adaptiv
 
 Systems can autonomously *increase* constraints when evidence of boundary pressure emerges, but **no observation generated inside the adaptive loop may grant authority to reduce or disable constraints**.
 
-What the evidence supports, after fourteen phases and twenty-six rounds of experiments: the one-way ratchet holds (automation never loosens, every change is attributable, limits survive restarts and outside signals), and tightening within a fixed budget on enforcement events catches runaways and bounded attackers. What it does not support: that the system can judge on its own *when* a limit should come down. Statistical detection cries wolf on real telemetry and trap counts cannot tell a legitimately slow agent from a mild runaway, so the project claims **bounded autonomy with human-gated loosening and validated tightening** (criterion 10 in [docs/SUCCESS_CRITERIA.md](docs/SUCCESS_CRITERIA.md)), not self-governing limits. Head to head with a two-way adaptive limiter on the same attackers, the ratchet's safety for honest agents comes from its cap and its drift hold, and the one-way rule's own contribution is narrow: an attacker cannot wait out a recovery and get its budget back. See [docs/STATUS.md](docs/STATUS.md).
+What the evidence supports, after thirteen phases and twenty-six rounds of experiments: the one-way ratchet holds (automation never loosens, every change is attributable, limits survive restarts and outside signals), and tightening within a fixed budget on enforcement events catches runaways and bounded attackers. What it does not support: that the system can judge on its own *when* a limit should come down. Statistical detection cries wolf on real telemetry and trap counts cannot tell a legitimately slow agent from a mild runaway, so the project claims **bounded autonomy with human-gated loosening and validated tightening** (criterion 10 in [docs/SUCCESS_CRITERIA.md](docs/SUCCESS_CRITERIA.md)), not self-governing limits. Head to head with a two-way adaptive limiter on the same attackers, the ratchet's safety for honest agents comes from its cap and its drift hold, and the one-way rule's own contribution is narrow: an attacker cannot wait out a recovery and get its budget back. See [docs/STATUS.md](docs/STATUS.md).
 
 **Note (STACK-README-01 Phase 2 review, 2026-11-18; re-checked 2026-11-19 at `1143060`).** Two things in the paragraph above are behind the repository's own record, and one could not be matched:
 
@@ -102,6 +102,7 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 | 10 | Multi-seed, hybrid default (since changed to generative), adjudication, reproducibility |
 | 11 | Paper outline, CI, stochastic seeds, HTTP demo |
 | 12 | Draft prose, OpenAPI, figures, README polish |
+| 13 | Integrated system test on real telemetry and attack-and-tamper scenarios ([report](docs/PHASE_13_REPORT.md)) |
 
 ## Optional CNS connection
 
