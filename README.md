@@ -88,21 +88,24 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 | [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Environment and commands |
 | [docs/DEPLOYMENT_CHECKLIST.md](docs/DEPLOYMENT_CHECKLIST.md) | What an operator must decide before this runs anywhere real |
 | [docs/TRACE_TEST_PLAN.md](docs/TRACE_TEST_PLAN.md) | Pre-registered trace replays: predictions, results, changes made after seeing results |
+| [RESEARCH_SUMMARY.md](RESEARCH_SUMMARY.md) | Research summary of the self-hardening governance architecture |
+| [docs/THEORY_ALIGNMENT.md](docs/THEORY_ALIGNMENT.md) | Theory alignment |
+| [docs/ROUND23_ARCHITECTURE_PROPOSAL_v1.md](docs/ROUND23_ARCHITECTURE_PROPOSAL_v1.md) | Earlier save of the Round 23 architecture proposal (v2 is the latest) |
 
 ## Phase index
 
-| Phase | Focus |
-|-------|--------|
-| 1–2 | Core loop, immutability, semantic layer |
-| 3 | Adaptive adversary, closed-loop containment |
-| 4–5 | Scale, cascade, endurance |
-| 6 | Semantic evasion |
-| 7–8 | Generative adversary, anomaly scoring, metrics pipeline |
-| 9 | Hardening to full suite green |
-| 10 | Multi-seed, hybrid default (since changed to generative), adjudication, reproducibility |
-| 11 | Paper outline, CI, stochastic seeds, HTTP demo |
-| 12 | Draft prose, OpenAPI, figures, README polish |
-| 13 | Integrated system test on real telemetry and attack-and-tamper scenarios ([report](docs/PHASE_13_REPORT.md)) |
+| Phase | Focus | Reports |
+|-------|--------|---------|
+| 1–2 | Core loop, immutability, semantic layer | [PHASE_1_EXIT](docs/PHASE_1_EXIT.md), [PHASE_2_SPECIFICATION](docs/PHASE_2_SPECIFICATION.md) |
+| 3 | Adaptive adversary, closed-loop containment | [PHASE_3_SPECIFICATION](PHASE_3_SPECIFICATION.md), [PHASE_3_1_EXIT_REPORT](PHASE_3_1_EXIT_REPORT.md), [PHASE_3_6_COMPREHENSIVE_REPORT](PHASE_3_6_COMPREHENSIVE_REPORT.md), [PHASE_3_COMPLETE_EXIT_REPORT](PHASE_3_COMPLETE_EXIT_REPORT.md) |
+| 4–5 | Scale, cascade, endurance | none in this repository |
+| 6 | Semantic evasion | none in this repository |
+| 7–8 | Generative adversary, anomaly scoring, metrics pipeline | [PHASE_7_INTERIM_REPORT](PHASE_7_INTERIM_REPORT.md), [PHASE_7C_ANOMALY_DETECTOR_STATUS](PHASE_7C_ANOMALY_DETECTOR_STATUS.md), [SESSION_COMPLETION_SUMMARY](SESSION_COMPLETION_SUMMARY.md), [PHASE_7CD_COMPLETION_REPORT](PHASE_7CD_COMPLETION_REPORT.md) |
+| 9 | Hardening to full suite green | [PHASE9_EXPERIMENT_RESULTS](PHASE9_EXPERIMENT_RESULTS.md), [PHASE_9A_REPORT](PHASE_9A_REPORT.md), [PHASE_9B_REPORT](PHASE_9B_REPORT.md), [PHASE_9C_REPORT](PHASE_9C_REPORT.md), [PHASE_9D_REPORT](PHASE_9D_REPORT.md), [PHASE_9E_REPORT](PHASE_9E_REPORT.md), [PHASE_9F_REPORT](PHASE_9F_REPORT.md), [PHASE_9_HARDENING_PROGRESS](PHASE_9_HARDENING_PROGRESS.md), [PHASE_9_COMPLETION_REPORT](PHASE_9_COMPLETION_REPORT.md) |
+| 10 | Multi-seed, hybrid default (since changed to generative), adjudication, reproducibility | [PHASE_10_SPECIFICATION](PHASE_10_SPECIFICATION.md), [PHASE_10_COMPLETION_REPORT](PHASE_10_COMPLETION_REPORT.md) |
+| 11 | Paper outline, CI, stochastic seeds, HTTP demo | [PHASE_11_SPECIFICATION](PHASE_11_SPECIFICATION.md), [PHASE_11_COMPLETION_REPORT](PHASE_11_COMPLETION_REPORT.md) |
+| 12 | Draft prose, OpenAPI, figures, README polish | [PHASE_12_SPECIFICATION](PHASE_12_SPECIFICATION.md), [PHASE_12_COMPLETION_REPORT](PHASE_12_COMPLETION_REPORT.md) |
+| 13 | Integrated system test on real telemetry and attack-and-tamper scenarios ([report](docs/PHASE_13_REPORT.md)) | [PHASE_13_REPORT](docs/PHASE_13_REPORT.md) |
 
 ## Optional CNS connection
 
