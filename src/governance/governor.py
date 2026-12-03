@@ -449,10 +449,14 @@ class Governor:
         return proposal, result
 
     def apply_approved_proposal(self, proposal: AdaptationProposal) -> BoundaryVersion:
+        # The stored proposal is the one that was decided on; the caller's object is only a reference to it.
+        # A proposal the governor never stored has no decision bound to it, so it cannot be applied.
         try:
             current = self.proposals.get_proposal(proposal.proposal_id)
         except KeyError:
-            current = proposal
+            raise PermissionError(
+                f"Proposal {proposal.proposal_id} is not in the governor's proposal store; "
+                "only a stored, authorized proposal can be applied") from None
         if current.status.value != "approved":
             raise ValueError(f"Proposal {current.proposal_id} is not approved. Status: {current.status.value}")
         # An approved status alone is not authority: the AuthorityModel must have decided.
