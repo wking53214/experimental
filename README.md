@@ -12,7 +12,7 @@ Experimental research prototype for **asymmetric adaptive authority** in adaptiv
 - **Authority matrix.** It implements its own policy model, enforcement of its limits inside the adaptive loop (`src/governance/authority.py`), a hash-chained audit log, and an optional operator registry. It does not authenticate operators beyond that registry, and the research findings (detection rates, false-alarm results) are measurements of this prototype, not guarantees.
 - **Does not own.** The STACK kernel's hard preemption (this is the adaptation half of the kernel's P3.2 proposal per `docs/STACK_FIT.md`), DGK (it governs DGK's health limits through `integrations/dgk_governed.py`), or any production deployment (`docs/DEPLOYMENT_CHECKLIST.md` lists what an operator must decide).
 - **Depends on.** See `requirements.txt`. DGK and CNS are optional.
-- **Depended on by.** UNKNOWN (not inspected here).
+- **Depended on by.** Declared, not verified: STACK-Kernel's `crates/stack-p3-2/src/governed_limits.rs` opens by saying it reads limits from `scripts/adjudication_server.py` over HTTP (read on GitHub 2026-12-09; the Rust build was not run here, so this is a declared consumer, not a checked one).
 - **Fail behavior.** Tightening is automatic and loosening is human-gated by design. One of the repository's own measurements says false alarms alone drove every machine to the breaker cap in its integrated test (Phase 13, `docs/PHASE_13_REPORT.md`), so tightening-only automation can over-restrict. The scorecard now has ten criteria, not six. Run with DGK installed it reports 7 passing and 3 failing (criteria 3, 4 and 10); without DGK it reports 6 passing, 3 failing and criterion 9 not measured (EXECUTED 2026-11-18, `python -m experiments.scorecard`; same counts on 2026-11-19 at `1143060`). The first six were committed before they were scored (commit `63a5e5b`, then `7cc034b`, VERIFIED from git); 7 to 9 were added afterwards as test-based criteria; for criterion 10 the repository's own red-team record (`docs/RED_TEAM.md`, finding P1) says predictions, code and data went into one commit.
 
 ## Core thesis
@@ -68,6 +68,22 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 
 **Know the demo server's defaults before you start it (EXECUTED 2026-11-18).** With no token set it listens on 127.0.0.1 only and every endpoint is open: any program on the same machine can create a limit, file a loosening request and approve it under any name it types. In a run here a caller raised a limit from 100 to 500 that way, and the audit log recorded `identity_verified: false`. With one shared `ADJUDICATION_TOKEN`, every holder of that token can decide as any `operator_id`: the same token approved one request as "alice" and the next as "bob". Only `ADJUDICATION_OPERATOR_TOKENS=alice=...,bob=...` ties a decision to one person's own credential (a token used under another name was refused with 403). Listening on all interfaces is refused unless `ALLOW_PUBLIC_BIND=1`, and there is no TLS. **Secure mode.** `ADJUDICATION_SECURE_MODE=1` makes the server refuse to start (exit 2, each missing item named) unless `ADJUDICATION_OPERATOR_TOKENS` (each token long enough for the registry), `ADJUDICATION_AUDIT_LOG` and `ADJUDICATION_ANCHOR_FILE` are set and the anchor is not the audit log's own file. With them set, the server publishes the log's head to the anchor file after every write (`FileAnchorStore`) and refuses to start if the log was rewritten, truncated or deleted (EXECUTED 2026-11-19: a boundary created with Alice's token wrote one audit line and one anchor line; a call with no token was refused). Without the switch the server stays in demo mode and says so at startup. The anchor file only protects the log if it lives where the server's own account cannot rewrite it (`docs/DEPLOYMENT_CHECKLIST.md`). The library is stricter than the demo: `Governor()` with no `OperatorRegistry` refuses every operator decision unless `unverified_operators=True` is passed, which the demo server does when no operator tokens are set.
 
+**Environment variables.** All read by the code (INSPECTED 2026-12-09); the demo server's defaults and secure mode are described above.
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `ADJUDICATION_TOKEN` | `scripts/adjudication_server.py` | One shared token for every endpoint; any holder may decide as any operator |
+| `ADJUDICATION_OPERATOR_TOKENS` | same | `name=token,name=token`: one credential per operator |
+| `ADJUDICATION_SOURCE_TOKENS` | same | `name=token,...`: machine sources that may only send tightening signals and loosening requests |
+| `ADJUDICATION_SECURE_MODE` | same | `1` makes the server refuse to start unless the secure-mode items are set |
+| `ADJUDICATION_AUDIT_LOG`, `ADJUDICATION_ANCHOR_FILE` | same | Audit log path and the separate anchor file |
+| `ADJUDICATION_HOST`, `ADJUDICATION_PORT` | same | Bind address (default `127.0.0.1`) and port (default the first argument, else `8765`) |
+| `ALLOW_PUBLIC_BIND` | same | `1` allows a non-local bind |
+| `QUANTILE_METHOD` | `experiments/stack_trace_sim.py` | numpy percentile method for the sensitivity check (default `kernel`) |
+| `GOVERNED_WORKLOAD_BIN` | `experiments/stack_closed_loop.py`, `experiments/stack_trace_replay.py` | Path to the Rust `governed_workload` example binary (the default is a path on the author's machine) |
+
+`examples/external_monitor.py` takes three positional arguments: the server's base URL, a source token and a boundary id (EXECUTED 2026-12-09: with none it stops with a `ValueError` on the unpacking line). Its header shows a matching server command.
+
 ## Key modules
 
 | Path | Role |
@@ -77,6 +93,14 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 | `src/governance/workload.py` | Anti-spoof semantic classification |
 | `src/governance/phase9_integration.py` | HybridDetectorPipeline (opt-in), GenerativePipeline (default) |
 | `src/governance/authority.py` | TIGHTEN auto / LOOSEN human-gated |
+| `src/governance/grant.py`, `boundary.py`, `proposal.py`, `principle.py` | Single-use grants, versioned limits, adaptation proposals, immutable principles |
+| `src/governance/audit_log.py`, `anchor.py`, `store.py` | Hash-chained audit log, its anchor store, the immutable event store |
+| `src/governance/operators.py`, `signals.py` | Operator registry; signal interface for outside monitors |
+| `src/governance/multivariate.py`, `calibrated_detector.py`, `baseline.py`, `baseline_check.py` | Generative and calibrated detectors, baseline reasoning and contamination check |
+| `src/governance/phase9c_evolutionary.py`, `phase9d_concept_drift.py`, `phase9e_precursors.py`, `phase9f_temporal.py` | Phase 9 research modules: evolutionary adversary, concept drift, attack precursors, temporal shift |
+| `src/governance/adversary.py`, `pattern.py`, `rollback.py`, `validation.py`, `metrics.py`, `config.py`, `event.py` | Adversary oracle, pattern detection, rollback, post-adaptation validation, metrics, configuration, event types |
+| `src/governance/cns_connector.py` | Optional CNS digest connector (see below) |
+| `integrations/dgk_governed.py`, `integrations/stack_traps.py` | DGK and STACK-Kernel adapters |
 
 ## Documentation
 
