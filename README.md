@@ -6,6 +6,8 @@ Experimental research prototype for **asymmetric adaptive authority** in adaptiv
 
 ## Role Within ≡TACK
 
+≡TACK is the same family that the rest of this README calls STACK ("STACK kernel", "STACK-Kernel").
+
 - **What it is.** A research prototype of "asymmetric adaptive authority": a system may tighten its own limits automatically, but only a named human operator may loosen them, through a single-use grant. Not production-ready.
 - **Authority matrix.** It implements its own policy model, enforcement of its limits inside the adaptive loop (`src/governance/authority.py`), a hash-chained audit log, and an optional operator registry. It does not authenticate operators beyond that registry, and the research findings (detection rates, false-alarm results) are measurements of this prototype, not guarantees.
 - **Does not own.** The STACK kernel's hard preemption (this is the adaptation half of the kernel's P3.2 proposal per `docs/STACK_FIT.md`), DGK (it governs DGK's health limits through `integrations/dgk_governed.py`), or any production deployment (`docs/DEPLOYMENT_CHECKLIST.md` lists what an operator must decide).
