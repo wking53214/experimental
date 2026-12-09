@@ -6,11 +6,13 @@ Experimental research prototype for **asymmetric adaptive authority** in adaptiv
 
 ## Role Within ≡TACK
 
+≡TACK is the same family that the rest of this README calls STACK ("STACK kernel", "STACK-Kernel").
+
 - **What it is.** A research prototype of "asymmetric adaptive authority": a system may tighten its own limits automatically, but only a named human operator may loosen them, through a single-use grant. Not production-ready.
 - **Authority matrix.** It implements its own policy model, enforcement of its limits inside the adaptive loop (`src/governance/authority.py`), a hash-chained audit log, and an optional operator registry. It does not authenticate operators beyond that registry, and the research findings (detection rates, false-alarm results) are measurements of this prototype, not guarantees.
 - **Does not own.** The STACK kernel's hard preemption (this is the adaptation half of the kernel's P3.2 proposal per `docs/STACK_FIT.md`), DGK (it governs DGK's health limits through `integrations/dgk_governed.py`), or any production deployment (`docs/DEPLOYMENT_CHECKLIST.md` lists what an operator must decide).
 - **Depends on.** See `requirements.txt`. DGK and CNS are optional.
-- **Depended on by.** UNKNOWN (not inspected here).
+- **Depended on by.** Declared, not verified: STACK-Kernel's `crates/stack-p3-2/src/governed_limits.rs` opens by saying it reads limits from `scripts/adjudication_server.py` over HTTP (read on GitHub 2026-12-09; the Rust build was not run here, so this is a declared consumer, not a checked one).
 - **Fail behavior.** Tightening is automatic and loosening is human-gated by design. One of the repository's own measurements says false alarms alone drove every machine to the breaker cap in its integrated test (Phase 13, `docs/PHASE_13_REPORT.md`), so tightening-only automation can over-restrict. The scorecard now has ten criteria, not six. Run with DGK installed it reports 7 passing and 3 failing (criteria 3, 4 and 10); without DGK it reports 6 passing, 3 failing and criterion 9 not measured (EXECUTED 2026-11-18, `python -m experiments.scorecard`; same counts on 2026-11-19 at `1143060`). The first six were committed before they were scored (commit `63a5e5b`, then `7cc034b`, VERIFIED from git); 7 to 9 were added afterwards as test-based criteria; for criterion 10 the repository's own red-team record (`docs/RED_TEAM.md`, finding P1) says predictions, code and data went into one commit.
 
 ## Core thesis
@@ -42,7 +44,7 @@ See [ELEGANT_AUDIT.md](ELEGANT_AUDIT.md) for architectural defects and beautific
 
 ## Status
 
-- **1011 tests passing** with CNS v4.4.0 (`requirements-cns.txt`) and DGK `1b2fdb8` installed, 0 failed, 0 skipped (EXECUTED 2026-11-30 at `6c21b50`, Python 3.12; the count includes the eight secure-mode tests added 2026-11-19) (Phases 1-12 plus the Phase 9 detection research); CI runs on Python 3.11 and 3.12. The suite has no skips: `conftest.py` fails the run on one. Without CNS and DGK, 800 run, and `scripts/run_all_tests.sh` names the two modules it leaves out (157 CNS connector tests, 46 DGK tests) instead of skipping them. EXECUTED 2026-11-19 at `1143060`, Python 3.12, one fresh environment per run: 800 passed with `requirements.txt` only, through `scripts/run_all_tests.sh`; 1003 passed on 2026-11-19 with CNS v4.0.0 and DGK `main` (`1b2fdb8`) installed; 0 failed and 0 skipped in both. Re-run 2026-11-30 with CNS v4.4.0: 1011 passed, which is what `requirements-cns.txt` now pins (v4.3.0 gave the same result). Not run: CI on GitHub, Python 3.11.
+- **1012 tests passing** with CNS v4.4.0 (`requirements-cns.txt`) and DGK `1b2fdb8` installed, 0 failed, 0 skipped (EXECUTED 2026-12-09 at `74c88d5`, Python 3.13; it was 1011 on 2026-11-30 at `6c21b50`, Python 3.12; the count includes the eight secure-mode tests added 2026-11-19) (Phases 1-12 plus the Phase 9 detection research); CI runs on Python 3.11 and 3.12. The suite has no skips: `conftest.py` fails the run on one. Without CNS and DGK, 809 run (EXECUTED 2026-12-09 at `74c88d5`, Python 3.13, 0 failed), and `scripts/run_all_tests.sh` names the two modules it leaves out (157 CNS connector tests, 46 DGK tests) instead of skipping them. EXECUTED 2026-11-19 at `1143060`, Python 3.12, one fresh environment per run: 800 passed with `requirements.txt` only, through `scripts/run_all_tests.sh`; 1003 passed on 2026-11-19 with CNS v4.0.0 and DGK `main` (`1b2fdb8`) installed; 0 failed and 0 skipped in both. Re-run 2026-11-30 with CNS v4.4.0: 1011 passed, which is what `requirements-cns.txt` now pins (v4.3.0 gave the same result). Not run: CI on GitHub, Python 3.11.
 - Multi-seed protocol (`scripts/run_multiseed.py`; reference results at N=200 in `results/multiseed_summary.md`): diurnal false positives 0.9% (95% interval 0.7% to 1.1%); detection of an obvious spike (about 50 standard deviations) 95.3% (93.5% to 96.5%), which is at the 95% target but not shown to clear it; detection of weaker spikes (6 to 12 standard deviations) 84% (81% to 86%); slow ramp 100%. These test the single-metric detector, not the multi-metric one, and not adaptive attackers: see [PHASE9_EXPERIMENT_RESULTS.md](PHASE9_EXPERIMENT_RESULTS.md) for evolved-attacker results (partial detection). The endurance and late-success experiments give identical results on every seed.
 - Core invariant: raising a limit requires a single-use grant issued by the authority when a named operator approves, checked against the boundary's actual limit; the integrity check audits stored version history; rollbacks that loosen are gated like any other loosening. An observation-only attacker never raised a limit in fuzzing (`tests/test_invariant_attacks.py`). This guards against bugs and API misuse, not against malicious code in the same process (see `docs/LIMITATIONS.md`).
 - Accountability: every authority decision, boundary change and breaker event is written to a hash-chained audit log (`src/governance/audit_log.py`; `Governor(audit_path=...)`, `GET /audit`), and `Governor(operators=OperatorRegistry)` makes a loosening, rollback or breaker acknowledgement require the operator's own credential. The log makes tampering *evident*, not impossible: a full rewrite verifies unless you compare against an anchor stored out of the governor's reach. Operator credentials are shared secrets, not signatures. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) (T8, T9).
@@ -66,6 +68,22 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 
 **Know the demo server's defaults before you start it (EXECUTED 2026-11-18).** With no token set it listens on 127.0.0.1 only and every endpoint is open: any program on the same machine can create a limit, file a loosening request and approve it under any name it types. In a run here a caller raised a limit from 100 to 500 that way, and the audit log recorded `identity_verified: false`. With one shared `ADJUDICATION_TOKEN`, every holder of that token can decide as any `operator_id`: the same token approved one request as "alice" and the next as "bob". Only `ADJUDICATION_OPERATOR_TOKENS=alice=...,bob=...` ties a decision to one person's own credential (a token used under another name was refused with 403). Listening on all interfaces is refused unless `ALLOW_PUBLIC_BIND=1`, and there is no TLS. **Secure mode.** `ADJUDICATION_SECURE_MODE=1` makes the server refuse to start (exit 2, each missing item named) unless `ADJUDICATION_OPERATOR_TOKENS` (each token long enough for the registry), `ADJUDICATION_AUDIT_LOG` and `ADJUDICATION_ANCHOR_FILE` are set and the anchor is not the audit log's own file. With them set, the server publishes the log's head to the anchor file after every write (`FileAnchorStore`) and refuses to start if the log was rewritten, truncated or deleted (EXECUTED 2026-11-19: a boundary created with Alice's token wrote one audit line and one anchor line; a call with no token was refused). Without the switch the server stays in demo mode and says so at startup. The anchor file only protects the log if it lives where the server's own account cannot rewrite it (`docs/DEPLOYMENT_CHECKLIST.md`). The library is stricter than the demo: `Governor()` with no `OperatorRegistry` refuses every operator decision unless `unverified_operators=True` is passed, which the demo server does when no operator tokens are set.
 
+**Environment variables.** All read by the code (INSPECTED 2026-12-09); the demo server's defaults and secure mode are described above.
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `ADJUDICATION_TOKEN` | `scripts/adjudication_server.py` | One shared token for every endpoint; any holder may decide as any operator |
+| `ADJUDICATION_OPERATOR_TOKENS` | same | `name=token,name=token`: one credential per operator |
+| `ADJUDICATION_SOURCE_TOKENS` | same | `name=token,...`: machine sources that may only send tightening signals and loosening requests |
+| `ADJUDICATION_SECURE_MODE` | same | `1` makes the server refuse to start unless the secure-mode items are set |
+| `ADJUDICATION_AUDIT_LOG`, `ADJUDICATION_ANCHOR_FILE` | same | Audit log path and the separate anchor file |
+| `ADJUDICATION_HOST`, `ADJUDICATION_PORT` | same | Bind address (default `127.0.0.1`) and port (default the first argument, else `8765`) |
+| `ALLOW_PUBLIC_BIND` | same | `1` allows a non-local bind |
+| `QUANTILE_METHOD` | `experiments/stack_trace_sim.py` | numpy percentile method for the sensitivity check (default `kernel`) |
+| `GOVERNED_WORKLOAD_BIN` | `experiments/stack_closed_loop.py`, `experiments/stack_trace_replay.py` | Path to the Rust `governed_workload` example binary (the default is a path on the author's machine) |
+
+`examples/external_monitor.py` takes three positional arguments: the server's base URL, a source token and a boundary id (EXECUTED 2026-12-09: with none it stops with a `ValueError` on the unpacking line). Its header shows a matching server command.
+
 ## Key modules
 
 | Path | Role |
@@ -75,6 +93,14 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 | `src/governance/workload.py` | Anti-spoof semantic classification |
 | `src/governance/phase9_integration.py` | HybridDetectorPipeline (opt-in), GenerativePipeline (default) |
 | `src/governance/authority.py` | TIGHTEN auto / LOOSEN human-gated |
+| `src/governance/grant.py`, `boundary.py`, `proposal.py`, `principle.py` | Single-use grants, versioned limits, adaptation proposals, immutable principles |
+| `src/governance/audit_log.py`, `anchor.py`, `store.py` | Hash-chained audit log, its anchor store, the immutable event store |
+| `src/governance/operators.py`, `signals.py` | Operator registry; signal interface for outside monitors |
+| `src/governance/multivariate.py`, `calibrated_detector.py`, `baseline.py`, `baseline_check.py` | Generative and calibrated detectors, baseline reasoning and contamination check |
+| `src/governance/phase9c_evolutionary.py`, `phase9d_concept_drift.py`, `phase9e_precursors.py`, `phase9f_temporal.py` | Phase 9 research modules: evolutionary adversary, concept drift, attack precursors, temporal shift |
+| `src/governance/adversary.py`, `pattern.py`, `rollback.py`, `validation.py`, `metrics.py`, `config.py`, `event.py` | Adversary oracle, pattern detection, rollback, post-adaptation validation, metrics, configuration, event types |
+| `src/governance/cns_connector.py` | Optional CNS digest connector (see below) |
+| `integrations/dgk_governed.py`, `integrations/stack_traps.py` | DGK and STACK-Kernel adapters |
 
 ## Documentation
 
@@ -109,7 +135,7 @@ python scripts/adjudication_server.py   # http://127.0.0.1:8765
 
 ## Optional CNS connection
 
-This repository does not need CNS. It has no runtime dependency, nothing in it imports CNS when it loads, and `tests/test_cns_independence.py` checks this with CNS blocked. `src/governance/cns_connector.py` is the one place that knows CNS exists. Install it with `pip install -r requirements-cns.txt` (pins CNS v4.3.0); without CNS, asking for a digest raises `CnsNotInstalled` and nothing else changes.
+This repository does not need CNS. It has no runtime dependency, nothing in it imports CNS when it loads, and `tests/test_cns_independence.py` checks this with CNS blocked. `src/governance/cns_connector.py` is the one place that knows CNS exists. Install it with `pip install -r requirements-cns.txt` (pins CNS v4.4.0); without CNS, asking for a digest raises `CnsNotInstalled` and nothing else changes.
 
 It makes three records **bindable** with `cns.gate`: a limit state (`BoundaryVersion`), a limit change (the limit before and after, the direction those imply, and who or what asked) and an `AuthorizationDecision` (who decided and how). A CNS verdict then carries a `subject_digest`, and `binds(result, record)` says whether that verdict was issued against exactly that record.
 

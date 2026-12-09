@@ -16,7 +16,7 @@ pip install -r requirements.txt
 # or: python -m pytest tests/ -q
 ```
 
-Expected: **460+ tests passed** in roughly 20–40 seconds on a modern laptop CPU.
+Expected: **800+ tests passed** (809 without CNS and DGK, 1012 with both; see the README Status) in about 90 seconds (87 s measured 2026-12-09 in a sandbox VM; a laptop will differ).
 
 ## Multi-seed protocol (Phase 10A)
 
@@ -28,7 +28,7 @@ python scripts/run_multiseed.py --seeds 10 --strict    # exit 1 unless every 95%
 ## STACK trace replays
 
 ```bash
-python experiments/stack_trace_sim.py --csv testdata/traces/stack_trace_v1.csv        # Python model of the kernel, ~7 s
+python experiments/stack_trace_sim.py --csv testdata/traces/stack_trace_v1.csv        # Python model of the kernel, about 50 s (51 s measured 2026-12-09)
 python experiments/stack_trace_multiseed.py --seeds 20 --sweep-seeds 10              # 20 fresh seeds x 3 rosters + sweep, ~4 min on 4 cores
 python -m pytest tests/test_trace_sim.py -q                                            # model vs the kernel's committed results, ~16 s
 python experiments/stack_trace_multiseed.py --seeds 20 --seed-base 4000 --policies recommended,validated --no-sweep --tag _validated_bounded
