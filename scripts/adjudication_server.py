@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -393,6 +394,20 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
 
+def _is_loopback_host(host: str) -> bool:
+    """True only for a host that binds to this machine alone.
+
+    Anything else needs ALLOW_PUBLIC_BIND=1: an empty string and "0" bind every interface, and a LAN address or a
+    hostname reaches other machines.
+    """
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def main():
     if SECURE_MODE:
         problems = secure_mode_problems()
@@ -407,14 +422,15 @@ def main():
               "(per-operator tokens, audit log, anchor store).", file=sys.stderr)
     host = os.environ.get("ADJUDICATION_HOST", "127.0.0.1")
     port = int(os.environ.get("ADJUDICATION_PORT", sys.argv[1] if len(sys.argv) > 1 else "8765"))
-    public = host in ("0.0.0.0", "::", "[::]")  # nosec B104 - this only detects a public bind in order to refuse it; the server binds to host
+    public = not _is_loopback_host(host)
     if public and os.environ.get("ALLOW_PUBLIC_BIND", "") != "1":
         print("REFUSING public bind to %s. Use 127.0.0.1 or ALLOW_PUBLIC_BIND=1." % host, file=sys.stderr)
         sys.exit(2)
     if public:
         print("WARNING: public bind %s — set ADJUDICATION_TOKEN." % host, file=sys.stderr)
     if not ADJUDICATION_TOKEN and not OPERATOR_TOKENS and not SOURCE_TOKENS:
-        print("WARNING: no token configured: every endpoint is unauthenticated (loopback only).", file=sys.stderr)
+        print("WARNING: no token configured: every endpoint is unauthenticated%s." % ("" if public else " (loopback only)"),
+              file=sys.stderr)
     elif ADJUDICATION_TOKEN and not OPERATOR_TOKENS:
         print("NOTE: one shared token: operator_id in the request body is self-asserted. "
               "Set ADJUDICATION_OPERATOR_TOKENS=alice=tok,bob=tok to bind identity to credentials.", file=sys.stderr)
