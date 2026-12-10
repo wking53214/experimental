@@ -4,7 +4,7 @@
 
 | Item | Value |
 |------|--------|
-| Python | ≥ 3.10 (developed on 3.12) |
+| Python | ≥ 3.10 (developed on 3.12; CI tests 3.11 and 3.12 only) |
 | OS | Linux (any recent distro) |
 | Core deps | `pytest`, `numpy` (see `requirements.txt`) |
 
@@ -13,7 +13,7 @@
 ```bash
 pip install -r requirements.txt
 ./scripts/run_all_tests.sh
-# or: python -m pytest tests/ -q
+# or: python -m pytest tests/ -q   (only with CNS and DGK installed: without them it fails, because conftest.py fails the run on a skip; the script leaves those two modules out instead)
 ```
 
 Expected: **800+ tests passed** (809 without CNS and DGK, 1012 with both; see the README Status) in about 90 seconds (87 s measured 2026-12-09 in a sandbox VM; a laptop will differ).
