@@ -262,7 +262,8 @@ class Governor:
             "proposal_id": proposal.proposal_id, "boundary_id": proposal.boundary_id,
             "current_limit": proposal.current_value, "proposed_limit": proposal.proposed_value,
             "reason": proposal.reason, "source": source, "evidence": evidence,
-            "signal_key": idempotency_key, "identity_verified": identity_verified})
+            # not "..._key" like the other entries: secret scanners read that as a credential, and this log is kept
+            "event_id": idempotency_key, "identity_verified": identity_verified})
         proposal.notes.update({"source": source, "evidence": evidence})
         self._open_recommendation[proposal.boundary_id] = proposal.proposal_id
         return self.submit_for_review(proposal)
@@ -275,8 +276,9 @@ class Governor:
                 pid, p["boundary_id"], p["current_limit"], p["proposed_limit"], p.get("reason", ""),
                 AdaptationDirection.TIGHTEN, ts, {"source": p.get("source"), "evidence": p.get("evidence")})
             self._open_recommendation[p["boundary_id"]] = pid
-            if p.get("signal_key"):
-                self.signals._remember(p["signal_key"], {
+            event = p.get("event_id") or p.get("signal_key")      # the name used until 2026-12-28
+            if event:
+                self.signals._remember(event, {
                     "status": "recommended", "boundary_id": p["boundary_id"], "limit_after": p["current_limit"],
                     "recommended_limit": p["proposed_limit"], "proposal_id": pid,
                     "source": p.get("source"), "restored": True})
