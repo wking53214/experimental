@@ -64,6 +64,17 @@ for _k in (8, 16):
 POLICIES["recommended_slice"] = lambda: TrapPolicy(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5,
                                                    drift_recent_reports=1, drift_excess=True, reasons=("deadline_exceeded",))
 # Round 17: the cost budget (docs/CERTIFICATE.md). Never tighten below the agent's own (1 - budget) completed-duration quantile.
+# Round 27: round 15 compared the ratchet with a two-way limiter that lacked the excess release, the slowdown fit and
+# recovery clearing, and took one step per 5 traps instead of the trigger's own count. These isolate each difference
+# (docs/TRACE_TEST_PLAN.md, round 27).
+_slice_rules = dict(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5, drift_recent_reports=1,
+                    reasons=("deadline_exceeded",))
+POLICIES["recommended_noexcess"] = lambda: TrapPolicy(min_rate=0.01, drift_factor=1.5, drift_recent_reports=1,
+                                                      drift_excess=False, reasons=("deadline_exceeded",))
+POLICIES["recommended_slice_noexcess"] = lambda: TrapPolicy(drift_excess=False, **_slice_rules)
+POLICIES["twoway_bridge_slice_h16"] = lambda defaults=None: BridgeTwoWay(
+    defaults or {"deadline_ns": 100_000_000, "tokens_capacity": 4000, "memory_capacity_bytes": 512 * 1024 * 1024},
+    TrapPolicy(drift_excess=True, **_slice_rules), calm_run=16)
 POLICIES["recommended_budget"] = lambda: TrapPolicy(min_rate=0.01, drift_factor=1.5, drift_recent_reports=1, drift_excess=True,
                                                     reasons=("deadline_exceeded",), cost_budget=0.01)
 POLICIES["recommended_slice_budget"] = lambda: TrapPolicy(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5,
