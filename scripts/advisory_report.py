@@ -5,7 +5,7 @@ One CSV row per recommendation, with the evidence it was made on and the person'
 the trap policy's thresholds have never been checked against (docs/ADVISORY_MODE.md). The log is verified first; a
 broken one is refused. Reads only.
 
-usage: python scripts/advisory_report.py AUDIT_LOG [--csv OUT.csv]
+usage: python scripts/advisory_report.py AUDIT_LOG [AUDIT_LOG ...] [--csv OUT.csv]      (several logs, one table)
 """
 from __future__ import annotations
 
@@ -76,21 +76,23 @@ def csv_safe(v):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("audit_log")
+    ap.add_argument("audit_log", nargs="+")
     ap.add_argument("--csv")
     a = ap.parse_args(argv)
-    if not Path(a.audit_log).is_file():
-        print(f"no such audit log: {a.audit_log}", file=sys.stderr)
-        return 2
-    try:
-        log = read_log(a.audit_log)
-        ok, problem = log.verify()
-    except ValueError as e:
-        ok, problem = False, str(e)
-    if not ok:
-        print(f"REFUSING: the audit log does not verify ({problem})", file=sys.stderr)
-        return 1
-    rs = rows(log.entries)
+    rs = []
+    for path in a.audit_log:
+        if not Path(path).is_file():
+            print(f"no such audit log: {path}", file=sys.stderr)
+            return 2
+        try:
+            log = read_log(path)
+            ok, problem = log.verify()
+        except ValueError as e:
+            ok, problem = False, str(e)
+        if not ok:
+            print(f"REFUSING: {path} does not verify ({problem})", file=sys.stderr)
+            return 1
+        rs += rows(log.entries)
     if a.csv:
         with open(a.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, COLUMNS)

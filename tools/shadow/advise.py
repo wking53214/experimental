@@ -3,14 +3,17 @@
 
   python3 tools/shadow/advise.py                    read new recordings, then ask about anything found
   python3 tools/shadow/advise.py --no-input         the same, but only list what is waiting
+  python3 tools/shadow/advise.py answer 1 real "test runs"     answer number 1 of that list: stuck, or real (work)
   python3 tools/shadow/advise.py raise Bash 300     you raise one tool's time limit yourself (seconds)
+  python3 tools/shadow/advise.py --transcript auto --home DIR --no-input      no recorder: use this session's own transcript
   python3 scripts/advisory_report.py ~/.stack_shadow/decisions.jsonl --csv decisions.csv      your answers as data
 
 Each tool gets a time limit that exists only on paper (60 s; 15 minutes for subagents). When a tool's calls run past it often
 enough, the trap policy recommends a tighter one, and you say whether those calls were really stuck. Your answers are the
 first real data on whether that policy is any good (docs/ADVISORY_MODE.md, "On your own Claude Code sessions").
 
-Needs shadow_hook.py installed (tools/shadow/install.py) and numpy. Everything stays in ~/.stack_shadow on this computer."""
+Needs numpy, and either shadow_hook.py installed (tools/shadow/install.py) or --transcript (cloud sessions, see CLOUD.md).
+Everything stays in ~/.stack_shadow on this computer, or in --home."""
 from __future__ import annotations
 
 import argparse
@@ -20,10 +23,12 @@ import json
 import os
 import statistics
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import transcript_calls
 try:
     from integrations.stack_traps import TrapBridge, TrapPolicy, _agent_key
     from src.governance.governor import Governor
@@ -52,7 +57,7 @@ class Advisor:
         self.home = Path(home)
         self.calls = Path(calls) if calls else self.home / "calls.jsonl"
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._lock = open(self.home / "advise.lock", "w")
+        self._lock = os.open(self.home, os.O_RDONLY)          # the folder itself, so no lock file is left in it
         try:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -63,9 +68,27 @@ class Advisor:
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
         # unverified_operators: on your own computer nothing stops you being "you", so the log says identity_verified=false
         # instead of pretending that a secret stored beside it proves something.
-        self.gov = Governor(store_path=str(self.home / "events"), audit_path=str(self.home / "decisions.jsonl"),
+        self._scratch = tempfile.TemporaryDirectory(prefix="advise-")    # the event store repeats what the audit log holds
+        self.gov = Governor(store_path=self._scratch.name, audit_path=str(self.home / "decisions.jsonl"),
                             advisory=True, unverified_operators=True, clock=clock)
         self.bridges = {}
+
+    def close(self):
+        os.close(self._lock)
+        self._scratch.cleanup()
+
+    def take_transcript(self, path) -> dict:
+        """Write the finished calls of a transcript that are not in our recording yet, in the recorder's own format."""
+        got, have = transcript_calls.read(path), set()
+        if self.calls.exists():
+            for line in self.calls.read_text(encoding="utf-8").splitlines():
+                try:
+                    have.add(json.loads(line)["id"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+        with open(self.calls, "a", encoding="utf-8") as f:
+            f.writelines(json.dumps(r) + "\n" for r in got["calls"] if r["id"] not in have)
+        return got
 
     # ---------- limits ----------
     def default_s(self, tool):
@@ -123,10 +146,10 @@ class Advisor:
 
     def describe(self, tool):
         t = self.state["tools"][tool]
-        longest = sorted(t["over"], key=lambda c: -c[1])[:5]
+        longest = sorted(t["over"], key=lambda c: -c[1])[:10]
         return {"tool": tool, "limit_s": round(self.limit_s(tool), 3), "calls_seen": t["seen"], "calls_since_last": t["since"],
                 "over_limit": t["over_n"], "typical_s": t["typical_s"],
-                "longest": [[round(ts), round(s, 1)] for ts, s in longest]}
+                "longest": [[round(ts), round(s, 1), i] for ts, s, i in longest]}
 
     def update(self) -> int:
         """Feed every full slice of new calls to the policy. Returns how many recommendations it made."""
@@ -147,7 +170,7 @@ class Advisor:
         done = sorted(s for _i, _ts, s in chunk if s <= limit)
         over = [c for c in chunk if c[2] > limit]
         t["seen"] += len(chunk); t["since"] += len(chunk); t["over_n"] += len(over)
-        t["over"] = (t["over"] + [[ts, s] for _i, ts, s in over])[-200:]
+        t["over"] = (t["over"] + [[ts, s, i] for i, ts, s in over])[-200:]
         t["typical_s"] = round(statistics.median(s for _i, _ts, s in chunk), 2)
         b = self.bridge(tool)
         q = [max(1.0, done[int(p * (len(done) - 1) + 0.5)] * NS) for p in b.QUANTILE_POINTS] if done else None
@@ -197,11 +220,13 @@ class Advisor:
         return n
 
 
-def plain(p) -> str:
+def plain(p, were=None) -> str:
+    were = were or {}
     d = p.notes["evidence"]["detail"]
     lines = [f"{d['tool']}: {d['over_limit']} of the last {d['calls_since_last']} calls ran past {d['limit_s']:g} s. "
              f"A typical one takes {d['typical_s']:g} s."]
-    lines += [f"    {time.strftime('%a %d %b, %H:%M', time.localtime(ts))}   {s:,.0f} s" for ts, s in d["longest"]]
+    lines += [f"    {time.strftime('%a %d %b, %H:%M', time.localtime(ts))}   {s:,.0f} s   {were.get(i, '')}".rstrip()
+              for ts, s, i in d["longest"]]
     lines.append(f"  Suggestion: lower its limit from {p.current_value / NS:g} s to {p.proposed_value / NS:g} s. "
                  "On paper only: nothing gets stopped.")
     return "\n".join(lines)
@@ -229,20 +254,48 @@ def summary(a) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("action", nargs="?", choices=["raise"])
-    ap.add_argument("tool", nargs="?")
-    ap.add_argument("seconds", nargs="?", type=float)
+    ap.add_argument("action", nargs="?", choices=["raise", "answer"])
+    ap.add_argument("rest", nargs="*")
+    ap.add_argument("--transcript", help="a session's transcript file, or auto for the session running here")
     ap.add_argument("--no-input", action="store_true", help="only list what is waiting")
     ap.add_argument("--home", default=os.path.expanduser("~/.stack_shadow"))
     ap.add_argument("--calls", default=os.environ.get("STACK_SHADOW_LOG"))
     a = ap.parse_args(argv)
-    if a.action and not (a.tool and a.seconds and 0 < a.seconds < 1e9):
-        ap.error("raise needs a tool name and a number of seconds, for example: raise Bash 300")
+    try:
+        if a.action == "raise":
+            (tool, seconds), number = (a.rest[0], float(a.rest[1])), 0
+            if len(a.rest) != 2 or not 0 < seconds < 1e9:
+                raise ValueError
+        elif a.action == "answer":
+            number, said, why = int(a.rest[0]), a.rest[1], " ".join(a.rest[2:])
+            if number < 1 or said not in ("stuck", "real"):
+                raise ValueError
+    except (IndexError, ValueError):
+        ap.error("use: raise TOOL SECONDS, or: answer NUMBER stuck|real [WHY]")
     adv = Advisor(a.home, a.calls)
-    if a.action:
-        adv.raise_limit(a.tool, a.seconds)
-        print(f"{a.tool}'s limit is now {adv.limit_s(a.tool):g} s.")
-        return 0
+    try:
+        if a.action == "raise":
+            adv.raise_limit(tool, seconds)
+            print(f"{tool}'s limit is now {adv.limit_s(tool):g} s.")
+            return 0
+        if a.action == "answer":
+            todo = adv.waiting()
+            if number > len(todo):
+                raise SystemExit(f"There is no number {number}; {len(todo)} waiting.")
+            adv.decide(todo[number - 1], said == "stuck", why[:1000])
+            print(f"Saved: {said}. {len(todo) - 1} left.")
+            return 0
+        return converse(adv, a)
+    finally:
+        adv.close()
+
+
+def converse(adv, a) -> int:
+    path = None
+    if a.transcript:
+        path = transcript_calls.newest() if a.transcript == "auto" else Path(a.transcript)
+        got = adv.take_transcript(path)
+        print(f"{got['shared']} calls left out because they ran side by side with others, so their own time is not known.")
     if not adv.calls.exists():
         print(f"Nothing recorded yet ({adv.calls} does not exist). Install the recorder with: python3 tools/shadow/install.py")
         return 0
@@ -252,12 +305,14 @@ def main(argv=None) -> int:
     if not todo:
         print("Nothing to decide.")
         return 0
+    were = transcript_calls.what_they_were(path, {c[2] for p in todo for c in p.notes["evidence"]["detail"]["longest"]}) \
+        if path else {}
     if a.no_input:
         print(f"\nWaiting for you ({len(todo)}):\n")
-        print("\n\n".join(plain(p) for p in todo))
+        print("\n\n".join(f"[{i}] {plain(p, were)}" for i, p in enumerate(todo, 1)))
         return 0
     for i, p in enumerate(todo, 1):
-        print(f"\n[{i} of {len(todo)}] {plain(p)}")
+        print(f"\n[{i} of {len(todo)}] {plain(p, were)}")
         answer = ""
         while answer not in ("y", "n", "s"):
             answer = ask("  Were most of these stuck? y = stuck, n = real work, s = decide later: ").lower()[:1] or "s"

@@ -199,6 +199,22 @@ class TestRestart:
         g3 = gov(tmp_path, durable=True)
         assert not g3.list_pending_review() and limit(g3, "open") == 90.0
 
+    def test_a_log_written_with_the_old_field_name_still_stops_a_retry(self, tmp_path):
+        from src.governance import audit_log
+        g = gov(tmp_path, durable=True)
+        g.boundaries.create_boundary("b", "rate", 100.0)
+        tighten(g, idempotency_key="k1")
+        log, prev, out = tmp_path / "audit.jsonl", audit_log.GENESIS, []
+        for e in map(json.loads, log.read_text().splitlines()):              # the same history, as it used to be written
+            if "event_id" in e["payload"]:
+                e["payload"]["signal_key"] = e["payload"].pop("event_id")
+            e["prev"] = prev
+            e["hash"] = prev = audit_log._entry_hash(prev, e["seq"], e["ts"], e["kind"], e["payload"])
+            out.append(json.dumps(e))
+        log.write_text("\n".join(out) + "\n")
+        assert "signal_key" in log.read_text()
+        assert tighten(gov(tmp_path, durable=True), idempotency_key="k1")["duplicate"]
+
     def test_a_withdrawn_recommendation_does_not_come_back(self, tmp_path):
         g = gov(tmp_path, durable=True)
         g.boundaries.create_boundary("b", "rate", 100.0)
