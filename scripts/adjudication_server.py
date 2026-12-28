@@ -59,7 +59,10 @@ GOV = Governor(store_path="/tmp/phase11_http_gov", use_semantic=True,  # nosec B
                anchor_store=(FileAnchorStore(os.environ["ADJUDICATION_ANCHOR_FILE"])
                              if (os.environ.get("ADJUDICATION_ANCHOR_FILE") or "").strip()
                              and (os.environ.get("ADJUDICATION_AUDIT_LOG") or "").strip() else None),
-               unverified_operators=not os.environ.get("ADJUDICATION_OPERATOR_TOKENS", "").strip())
+               unverified_operators=not os.environ.get("ADJUDICATION_OPERATOR_TOKENS", "").strip(),
+               # ADJUDICATION_ADVISORY=1: tightenings are recommended to an operator, never applied automatically
+               advisory=(os.environ.get("ADJUDICATION_ADVISORY") or "").strip() == "1",
+               advisory_mute_s=float((os.environ.get("ADJUDICATION_ADVISORY_MUTE_S") or "86400").strip()))
 ADJUDICATION_TOKEN = os.environ.get("ADJUDICATION_TOKEN", "").strip()
 MAX_BODY_BYTES = 1_000_000
 DECISIONS = ("approve", "approve_loosen", "approve_disable", "reject", "rejected")
@@ -294,6 +297,9 @@ class Handler(BaseHTTPRequestHandler):
                     "proposed_value": p.proposed_value,
                     "reason": p.reason,
                     "status": p.status.value,
+                    "created_at": p.created_at,
+                    "source": p.notes.get("source"),
+                    "evidence": p.notes.get("evidence"),
                 } for p in pending]
             })
         if path.startswith("/proposals/") and path.endswith("/evidence"):

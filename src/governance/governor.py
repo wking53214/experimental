@@ -11,7 +11,7 @@ from .principle import PrincipleStore
 from .boundary import BoundaryStore, BoundaryVersion
 from .event import EventStore
 from .pattern import PatternDetector
-from .proposal import ProposalStore, AdaptationProposal, AdaptationDirection
+from .proposal import ProposalStore, AdaptationProposal, AdaptationDirection, effective_direction
 from .audit_log import AuditLog, AuditIntegrityError
 from .authority import AuthorityModel, AuthorizationResult
 from .operators import OperatorRegistry
@@ -39,13 +39,21 @@ class Governor:
                  audit_path: Optional[str] = None, baseline_check_at: Optional[int] = None,
                  strict_patterns: bool = False, evidence_window: Optional[int] = None,
                  audit_anchor: Optional[dict] = None, signal_sources: Optional[OperatorRegistry] = None,
-                 anchor_store=None, unverified_operators: bool = False):
+                 anchor_store=None, unverified_operators: bool = False,
+                 advisory: bool = False, advisory_mute_s: float = 86400.0):
         """Limits on automatic tightening (see docs/THREAT_MODEL.md).
 
         unverified_operators: without an OperatorRegistry every operator action (approving a loosening,
         acknowledging held tightenings, registering an expected pattern) is a bare claim of identity, so
         by default the governor refuses them. Pass True only for demos and tests that have no registry;
         the audit log then records identity_verified=False on each (red team finding S2, docs/RED_TEAM.md).
+
+        advisory: recommend only (docs/ADVISORY_MODE.md). No tightening is applied automatically: each one
+            waits in the review queue until a named operator approves or rejects it, one open recommendation
+            per boundary, and every recommendation and decision is in the audit log. Off by default. The
+            price is that nothing is tightened while nobody is looking.
+        advisory_mute_s: after an operator rejects a recommendation, how long the same boundary gets no new
+            one (seconds; 0 for no quiet period). Approving starts no quiet period.
 
         use_semantic and max_auto_tightenings are on by default, per the theory document.
         require_fresh_evidence and tighten_cooldown_s stay off by default. Pass None to
@@ -112,7 +120,12 @@ class Governor:
         self.patterns = PatternDetector()
         self.proposals = ProposalStore()
         self.audit = AuditLog(audit_path)
-        self.authority = AuthorityModel(operators=operators, audit=self.audit)
+        self.authority = AuthorityModel(operators=operators, audit=self.audit, advisory=advisory)
+        if isinstance(advisory_mute_s, bool) or not advisory_mute_s >= 0:
+            raise ValueError("advisory_mute_s must be a number of seconds, 0 or more")
+        self.advisory_mute_s = float(advisory_mute_s)
+        self._open_recommendation: dict = {}   # boundary_id -> proposal_id waiting for an operator
+        self._muted_at: dict = {}              # boundary_id -> when an operator last rejected one
         self.validators = ValidatorOracle()
         self.validations = ValidationStore()
         self.use_semantic = use_semantic
@@ -163,7 +176,6 @@ class Governor:
         """Rebuild durable state from the audit log. The log is verified first; any replayed step that
         would raise a limit without a recorded grant aborts startup."""
         from .authority import AuthorizationDecision
-        from .proposal import AdaptationDirection
         ok, problem = self.audit.verify(anchor)
         if not ok:
             raise AuditIntegrityError(f"audit log failed verification at startup: {problem}")
@@ -193,6 +205,10 @@ class Governor:
                     self._last_auto_tighten_at[b] = e["ts"]
                 elif kind == "tightening_acknowledged":
                     self._auto_tightenings[e["payload"]["boundary_id"]] = 0
+                elif kind in ("recommendation", "recommendation_withdrawn"):
+                    self._replay_recommendation(kind, p, e["ts"])
+                if kind in ("authority_decision", "boundary_update"):
+                    self._replay_recommendation(kind, p, e["ts"])
         except (ValueError, PermissionError, KeyError) as ex:
             raise AuditIntegrityError(f"replaying the audit log failed: {ex}") from ex
         if self.boundaries.unauthorized_loosenings():
@@ -200,6 +216,87 @@ class Governor:
         self.restored = {"entries": len(self.audit.entries), "boundaries": len(self.boundaries.boundaries),
                          "versions": versions, "truncated_tail_repaired": self.audit.truncated_tail}
         self.audit.append("restored", dict(self.restored))
+
+    @property
+    def advisory(self) -> bool:
+        return self.authority.advisory
+
+    def recommendation_block(self, boundary_id: str) -> Optional[tuple]:
+        """Why this boundary gets no new recommendation right now: ("recommendation_open", text) while one
+        waits for an operator, ("muted", text) during the quiet period after a rejection, else None.
+        A waiting recommendation made against a limit that has since changed is withdrawn here."""
+        self._withdraw_if_stale(boundary_id)
+        pid = self._open_recommendation.get(boundary_id)
+        if pid is not None:
+            return "recommendation_open", f"recommendation {pid} is already waiting for an operator"
+        rejected = self._muted_at.get(boundary_id)
+        if rejected is not None:
+            left = self.advisory_mute_s - (self.clock() - rejected)
+            if left > 0:
+                return "muted", (f"an operator rejected a recommendation for this boundary; no new one for "
+                                 f"another {left:.0f}s")
+            del self._muted_at[boundary_id]
+        return None
+
+    def _withdraw_if_stale(self, boundary_id: str) -> bool:
+        """A recommendation says "from X to Y". Once the limit is no longer X, the evidence was about a limit
+        that is gone, and approving it could even raise the limit, so it is withdrawn (audited, no quiet period)."""
+        pid = self._open_recommendation.get(boundary_id)
+        if pid is None:
+            return False
+        proposal, actual = self.proposals.get_proposal(pid), self.boundaries.get_boundary(boundary_id).current_limit
+        if actual == proposal.current_value:
+            return False
+        self.audit.append("recommendation_withdrawn", {
+            "proposal_id": pid, "boundary_id": boundary_id, "made_against": proposal.current_value,
+            "current_limit": actual})
+        del self._open_recommendation[boundary_id]
+        self.proposals.mark_rejected(pid)
+        return True
+
+    def _recommend(self, proposal: AdaptationProposal, *, source: str = "governor", evidence: Any = None,
+                   idempotency_key: Optional[str] = None, identity_verified: bool = False) -> AdaptationProposal:
+        """Queue a tightening the authority left to a person. Logged before it is queued: if the audit write
+        fails there is no recommendation. Changes no limit."""
+        self.audit.append("recommendation", {
+            "proposal_id": proposal.proposal_id, "boundary_id": proposal.boundary_id,
+            "current_limit": proposal.current_value, "proposed_limit": proposal.proposed_value,
+            "reason": proposal.reason, "source": source, "evidence": evidence,
+            "signal_key": idempotency_key, "identity_verified": identity_verified})
+        proposal.notes.update({"source": source, "evidence": evidence})
+        self._open_recommendation[proposal.boundary_id] = proposal.proposal_id
+        return self.submit_for_review(proposal)
+
+    def _replay_recommendation(self, kind: str, p: dict, ts: float) -> None:
+        """Rebuild the recommendation queue from the audit log, so a restart does not empty it."""
+        pid = p["proposal_id"]
+        if kind == "recommendation":
+            self.proposals.restore_proposal(
+                pid, p["boundary_id"], p["current_limit"], p["proposed_limit"], p.get("reason", ""),
+                AdaptationDirection.TIGHTEN, ts, {"source": p.get("source"), "evidence": p.get("evidence")})
+            self._open_recommendation[p["boundary_id"]] = pid
+            if p.get("signal_key"):
+                self.signals._remember(p["signal_key"], {
+                    "status": "recommended", "boundary_id": p["boundary_id"], "limit_after": p["current_limit"],
+                    "recommended_limit": p["proposed_limit"], "proposal_id": pid,
+                    "source": p.get("source"), "restored": True})
+            return
+        try:
+            proposal = self.proposals.get_proposal(pid)   # only recommendations are ever restored into the store
+        except KeyError:
+            return
+        if kind == "recommendation_withdrawn":
+            self._open_recommendation.pop(proposal.boundary_id, None)
+            self.proposals.mark_rejected(pid)
+        elif kind == "boundary_update":
+            self.proposals.mark_applied(pid)
+        elif p["decided_by"] != "system":
+            self._open_recommendation.pop(proposal.boundary_id, None)
+            if p["result"] == AuthorizationResult.REJECTED.value:
+                self.proposals.mark_rejected(pid)
+                self._muted_at[proposal.boundary_id] = ts
+            else:
+                self.proposals.mark_approved(pid)
 
     def propose_tightening(self, boundary_id: str, **kw) -> dict:
         """See SignalInterface.propose_tightening."""
@@ -330,7 +427,9 @@ class Governor:
                           if self._violation_step.get(v.violation_id, now) > now - self.evidence_window]
         if not violations:
             return None
-        hold = self._tightening_hold(boundary_id)
+        if self.advisory and self.recommendation_block(boundary_id):
+            return None
+        hold = None if self.advisory else self._tightening_hold(boundary_id)
         if hold:
             # One record per hold episode. Logging every step while held filled the audit log and
             # this list with thousands of copies of the same fact (7,997 in 8,000 real steps).
@@ -442,10 +541,19 @@ class Governor:
             raise PermissionError(f"operator {operator_id} could not be authenticated")
         return True
 
-    def authorize_proposal(self, proposal: AdaptationProposal):
+    def authorize_proposal(self, proposal: AdaptationProposal, signal: Optional[dict] = None):
+        """Returns (proposal, result). In advisory mode a tightening is never approved here: it is queued for an
+        operator (status pending_review), or left alone if the boundary already has one waiting or is muted.
+        signal: source, evidence, idempotency_key and identity_verified, kept with the recommendation."""
+        is_tightening = proposal.direction == AdaptationDirection.TIGHTEN and effective_direction(
+            proposal.current_value, proposal.proposed_value) == AdaptationDirection.TIGHTEN
+        if self.advisory and is_tightening and self.recommendation_block(proposal.boundary_id):
+            return proposal, AuthorizationResult.REQUIRES_HUMAN_REVIEW
         result = self.authority.authorize_proposal(proposal)
         if result == AuthorizationResult.AUTO_APPROVED:
             return self.proposals.mark_approved(proposal.proposal_id), result
+        if self.advisory and is_tightening:
+            return self._recommend(proposal, **(signal or {"evidence": {"violations": list(proposal.source_evidence)}})), result
         return proposal, result
 
     def apply_approved_proposal(self, proposal: AdaptationProposal) -> BoundaryVersion:
@@ -583,7 +691,7 @@ class Governor:
         return self.detect_and_propose_adaptation(boundary_id)
 
     def submit_for_review(self, proposal):
-        if proposal.direction == AdaptationDirection.TIGHTEN:
+        if proposal.direction == AdaptationDirection.TIGHTEN and not self.advisory:
             raise ValueError("TIGHTEN proposals are not submitted for human review")
         updated = self.proposals.mark_pending_review(proposal.proposal_id)
         try:
@@ -627,7 +735,8 @@ class Governor:
                 "proposal_id": proposal.proposal_id, "boundary_id": proposal.boundary_id,
                 "direction": proposal.direction.value, "current_value": proposal.current_value,
                 "proposed_value": proposal.proposed_value, "reason": proposal.reason,
-                "status": proposal.status.value,
+                "status": proposal.status.value, "created_at": proposal.created_at,
+                "source": proposal.notes.get("source"), "evidence": proposal.notes.get("evidence"),
             },
             "boundary_current": boundary.current_limit if boundary else None,
             "version_chain": version_chain,
@@ -644,6 +753,11 @@ class Governor:
         proposal = self.proposals.get_proposal(proposal_id)
         self._authenticate_operator(operator_id, credential)  # before anything is recorded
         decision_l = decision.lower().strip()
+        recommended = self._open_recommendation.get(proposal.boundary_id) == proposal_id
+        if recommended and self._withdraw_if_stale(proposal.boundary_id):
+            raise ValueError(
+                f"recommendation {proposal_id} was made when the limit was {proposal.current_value}; the limit has "
+                "changed since, so it was withdrawn and nothing was applied")
         # Every human decision goes to the immutable audit store, not only the in-memory log.
         try:
             self.file_store.write_decision(
@@ -659,16 +773,26 @@ class Governor:
                 proposal, AuthorizationResult.REJECTED, operator_id, rationale or "rejected by operator",
                 credential=credential,
             )
+            if recommended:
+                del self._open_recommendation[proposal.boundary_id]
+                self._muted_at[proposal.boundary_id] = self.clock()
             return self.proposals.mark_rejected(proposal_id), AuthorizationResult.REJECTED
         if decision_l in ("approve", "approve_loosen", "approve_disable"):
             if proposal.direction == AdaptationDirection.TIGHTEN and decision_l != "approve":
                 raise ValueError("Use authorize_proposal for TIGHTEN auto path")
+            actual = self.boundaries.get_boundary(proposal.boundary_id).current_limit
+            if proposal.direction == AdaptationDirection.TIGHTEN and is_loosening(actual, proposal.proposed_value):
+                raise ValueError(
+                    f"proposal {proposal_id} is a tightening to {proposal.proposed_value}, but the limit is now {actual}: "
+                    "approving it would raise the limit, so it is refused")
             self.authority.record_operator_decision(
                 proposal, AuthorizationResult.OPERATOR_APPROVED, operator_id,
                 rationale or f"operator approved {proposal.direction.value}",
                 credential=credential,
             )
             approved = self.proposals.mark_approved(proposal_id)
+            if recommended:
+                del self._open_recommendation[proposal.boundary_id]
             return approved, self.apply_approved_proposal(approved)
         raise ValueError(f"Unknown decision: {decision}")
 
@@ -681,4 +805,6 @@ class Governor:
             "validations": len(self.validations.get_all_validations()),
             "principles": len(self.principles.list_principles()),
             "telemetry_errors": len(self.telemetry_errors),
+            "mode": "advisory" if self.advisory else "automatic",
+            "open_recommendations": len(self._open_recommendation),
         }
