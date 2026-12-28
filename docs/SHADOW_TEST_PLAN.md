@@ -21,4 +21,6 @@
 4. The hook's parent process is assumed to be the Claude process. If that is wrong on the Chromebook setup, the pilot will show zero samples.
 5. About 100 labeled long honest calls are needed to pin q to roughly 5 points; real runaways may be too rare to measure r from normal work alone. A deliberately looping test tool can measure detection of a hang (r for hangs only) and is not evidence about real runaways.
 
+**Recorder corrected before any real data (2026-12-28).** Checked against Claude Code 2.1.358. (1) A call's duration is now Claude Code's own `duration_ms`; end minus start also counted time spent waiting for the person at a permission prompt. (2) Failed calls are recorded; they have a separate event (`PostToolUseFailure`) the hook did not listen to, so every failure was missing. (3) The recorded process is Claude Code itself; it was the short-lived shell the hook runs in, so the watcher would have found no samples (the risk named in limit 4). (4) `install.py` makes the hook unable to block a tool: a missing script exits with 2, which Claude Code reads as "block". A cancelled call still has no ending. No label or pass rule changed.
+
 **Pilot success criteria.** At least 90% of long calls have 5 or more CPU samples; no hook failure blocks a tool; the weekly review takes under 10 minutes.

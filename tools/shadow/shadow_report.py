@@ -25,7 +25,8 @@ def build(deadline, calls_path=LOG, samples_path=SAMPLES):
     calls = []
     for i, st in starts.items():
         if i not in ends: continue
-        dur = ends[i]["ts"] - st["ts"]; sm = sorted(samples.get(i, []), key=lambda s: s["ts"])
+        ms = ends[i].get("dur_ms")       # Claude Code's own timing; end minus start also counts waiting at a permission prompt
+        dur = ms / 1000 if isinstance(ms, (int, float)) else ends[i]["ts"] - st["ts"]; sm = sorted(samples.get(i, []), key=lambda s: s["ts"])
         calls.append({"id": i, "tool": st["tool"], "dur": dur, "long": dur > 0.25 * deadline,
                       "concurrent": any(s["concurrent"] for s in sm), "stalled": stalled(sm, 0.1 * deadline),
                       "quiet": stalled(sm, 0.1 * deadline, "io"), "n": len(sm)})
