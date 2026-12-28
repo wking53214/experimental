@@ -176,8 +176,11 @@ class TrapBridge:
     def __init__(self, governor, *, defaults: Dict[str, float], policy: Optional[TrapPolicy] = None,
                  source: str = "stack-sentinel", credential: Optional[str] = None, max_agents: int = 1000,
                  is_expected: Optional[Callable[[dict], bool]] = None,
-                 agent_class: Optional[Callable[[str], Optional[str]]] = None):
-        """defaults: the configured starting limit for each of deadline_ns, tokens_capacity, memory_capacity_bytes
+                 agent_class: Optional[Callable[[str], Optional[str]]] = None,
+                 describe: Optional[Callable[[str], dict]] = None):
+        """describe(agent_id): extra facts for the person who decides, kept in each request's evidence as "detail" (the
+        whole of the evidence must stay under the signal interface's 4 KB).
+        defaults: the configured starting limit for each of deadline_ns, tokens_capacity, memory_capacity_bytes
         (a trap event's own execution context may supply a per-agent capacity, which is used instead)."""
         missing = {s for _r, (s, _f) in REASON_TO_LIMIT.items()} - set(defaults)
         if missing:
@@ -185,6 +188,7 @@ class TrapBridge:
         self.gov, self.defaults = governor, dict(defaults)
         self.policy, self.source, self.credential = policy or TrapPolicy(), source, credential
         self.max_agents, self.is_expected, self.agent_class = max_agents, is_expected, agent_class
+        self.describe = describe
         self._recent: Dict[str, Deque[str]] = defaultdict(lambda: deque(maxlen=self.policy.window_events))
         self._stamps: Dict[str, Deque[int]] = defaultdict(lambda: deque(maxlen=self.policy.window_events))
         self._medians: Dict[str, list] = defaultdict(list)   # completed-duration medians reported per agent
@@ -219,6 +223,44 @@ class TrapBridge:
         return float(self.gov.boundaries.get_boundary(self.boundary_id(key, spec[0])).current_limit)
 
     QUANTILE_POINTS = (0.50, 0.75, 0.90, 0.95, 0.99)
+
+    # What a restart would forget. `verdicts` (also in the audit log) and the slowdown cache are left out.
+    _STATE_PLAIN = ("_medians", "_baseline", "_quantiles", "_base_q", "_reviews", "_last_seen")
+    _STATE_DEQUES = ("_recent", "_stamps", "_slices", "_tallied")
+    _STATE_SETS = ("_drifting", "_restore_pending", "_agents", "_class_ready", "_tightened_boundaries")
+
+    def export_state(self) -> dict:
+        """Everything the bridge has learned, as plain JSON, for a process that does not stay running. The limits
+        themselves are the governor's (audit_path). Load it with import_state into a bridge with the same policy."""
+        return {"version": 1, **{n: dict(getattr(self, n)) for n in self._STATE_PLAIN},
+                **{n: {k: list(v) for k, v in getattr(self, n).items()} for n in self._STATE_DEQUES},
+                **{n: sorted(getattr(self, n)) for n in self._STATE_SETS},
+                "_tasks": dict(self._tasks), "counts": dict(self.counts), "_seen_seq": self._seen_seq,
+                "_recommended": {k: list(v) for k, v in self._recommended.items()},
+                "_class_obs": [[list(k), list(v)] for k, v in self._class_obs.items()]}
+
+    def import_state(self, state: dict) -> None:
+        """Undo of export_state, for a bridge that has seen nothing yet."""
+        if state.get("version") != 1:
+            raise ValueError(f"unknown trap bridge state version {state.get('version')!r}")
+        if self._seen_seq or self._agents:
+            raise ValueError("import_state needs a bridge that has seen nothing yet")
+        for n in self._STATE_PLAIN + ("_tasks", "counts"):
+            getattr(self, n).update(state[n])
+        for n in self._STATE_DEQUES:
+            for k, v in state[n].items():
+                getattr(self, n)[k].extend(v)               # the default factory sets each window's size
+        for n in self._STATE_SETS:
+            getattr(self, n).update(state[n])
+        self._seen_seq = state["_seen_seq"]
+        for bid, (agent, suffix, pid) in state["_recommended"].items():
+            try:
+                self.gov.proposals.get_proposal(pid)
+            except KeyError:
+                continue                                    # a governor without that history: nothing to wait for
+            self._recommended[bid] = (agent, suffix, pid)
+        for k, v in state["_class_obs"]:
+            self._class_obs[tuple(k)] = deque(v, maxlen=self.policy.class_history)
 
     def _touch(self, agent: str) -> None:
         self._seen_seq += 1
@@ -727,6 +769,8 @@ class TrapBridge:
         evidence = {k: ev.get(k) for k in ("trap_id", "agent_id", "boundary_layer", "trap_reason", "trap_outcome",
                                             "tokens_deficit", "nanoseconds_since_deadline", "memory_requested_bytes")}
         evidence["traps_in_window"] = len(window)
+        if self.describe is not None:
+            evidence["detail"] = self.describe(ev.get("agent_id"))
         factor = self.policy.factor
         if self.policy.cost_budget is not None and suffix == "deadline_ns":
             floor = self.deadline_floor(agent)

@@ -36,6 +36,16 @@ python scripts/advisory_report.py /var/lib/gov/audit.jsonl --csv decisions.csv
 
 `ADJUDICATION_ADVISORY_MUTE_S` sets the quiet period in seconds. The report only reads: it is safe to run while the server is writing.
 
+## On your own Claude Code sessions
+
+`tools/shadow/` records the timing of your Claude Code tool calls and `advise.py` puts them through this mode: each tool is an agent, a call that ran past the tool's paper limit is a trap, and you are the operator. It is the first source of real decisions in this project. How to use it: `tools/shadow/README.md`.
+
+What the answers can and cannot show:
+
+- They test **whether the 1% rate rule asks about the right thing on real work**. The share of yes answers is the number to watch. Public coding-agent latencies (round 16 in `docs/TRACE_TEST_PLAN.md`) suggest honest tools often exceed 1%, so expect many a no; that is a finding, not a failure of the run.
+- Nothing is enforced, so they say nothing about savings, or about how an agent behaves under a tighter limit.
+- One person, one kind of agent, remembering what a call was from its time and length. The log records `identity_verified: false`, because on your own computer nothing proves who answered.
+
 ## What it costs, and what it does not do
 
 - **Nothing is protected while nobody is looking.** A runaway keeps its full limit until someone approves.
