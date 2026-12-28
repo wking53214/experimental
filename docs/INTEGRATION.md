@@ -22,6 +22,8 @@ Same three over HTTP: `POST /signals/tighten`, `POST /signals/loosen-request`, `
 | `at_floor` | Already at the floor. | Alert a person if you think it should go lower; the system will not. |
 | `rejected` | Not a tightening, or the change was refused; `reason` says why. | Fix the request. |
 | `pending_review` | (loosening request) queued for an operator. | Wait; poll `GET /boundaries/<id>` or let a person tell you. |
+| `recommended` | (advisory mode) queued for an operator as `proposal_id`. The limit did not change. | Nothing. |
+| `recommendation_open`, `muted` | (advisory mode) one is already waiting for this boundary, or an operator just rejected one. | Nothing; do not retry. |
 | any, with `"duplicate": true` | The same `idempotency_key` was seen; this is the original result, not a new change. | Treat as done. |
 
 Misuse is an error, not a status: 400 bad input (non-finite or non-numeric limits, a factor outside (0,1), oversized evidence, both or neither of limit and factor), 401 no or wrong token, 403 a source that cannot authenticate, wrong name for its credential, or a credential that is not allowed that action, 404 unknown boundary.
@@ -36,6 +38,10 @@ Monitors retry. Send an `idempotency_key` per *event* (for example `"<boundary>-
 - Humans: `ADJUDICATION_OPERATOR_TOKENS` / `Governor(operators=...)`, unchanged.
 - Once source tokens exist, the shared token cannot masquerade as a source.
 - Without a source registry, `source` is only a name you supply and results say `identity_verified: false`.
+
+## Transport
+
+`ADJUDICATION_UNIX_SOCKET=<path>` serves over a Unix socket (owner-only file; no TCP unless `ADJUDICATION_PORT` is set too). `ADJUDICATION_TLS_CERT` and `ADJUDICATION_TLS_KEY` turn the TCP listener into HTTPS, and `ADJUDICATION_TLS_CLIENT_CA` makes a client certificate mandatory. Which to choose: `docs/DEPLOYMENT_CHECKLIST.md`, item 2.
 
 ## Minimal Python
 

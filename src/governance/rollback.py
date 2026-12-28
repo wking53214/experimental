@@ -269,12 +269,13 @@ class RollbackExecutor:
         any other: without `operator_id` it is queued for human review (see
         `queued_for_review`) and nothing changes (returns None). With an `operator_id`
         it is recorded as that operator's decision and applied. Going back to a tighter
-        limit is a tightening and follows the normal automatic path.
+        limit is a tightening and follows the normal automatic path; in advisory mode that is a
+        recommendation too, so it is queued (or applied as `operator_id`'s decision) the same way.
 
         Returns the rollback decision if a rollback was executed, None otherwise.
         """
         from .grant import is_loosening
-        from .proposal import AdaptationDirection
+        from .proposal import AdaptationDirection, ProposalStatus
 
         current_boundary = self.governor.boundaries.get_boundary(boundary_id)
         history = self.governor.boundaries.get_boundary_history(boundary_id)
@@ -306,7 +307,17 @@ class RollbackExecutor:
             )
         else:
             approved, _ = self.governor.authorize_proposal(proposal)
-            reverted_boundary = self.governor.apply_approved_proposal(approved)
+            if self.governor.advisory:
+                if approved.status != ProposalStatus.PENDING_REVIEW:
+                    return None  # this boundary already has a recommendation waiting, or is muted
+                if operator_id is None:
+                    self.queued_for_review.append(proposal.proposal_id)
+                    return None
+                _, reverted_boundary = self.governor.apply_operator_decision(
+                    proposal.proposal_id, "approve", operator_id,
+                    f"operator-initiated rollback ({reason.value})", credential=credential)
+            else:
+                reverted_boundary = self.governor.apply_approved_proposal(approved)
 
         # Create rollback decision
         import uuid

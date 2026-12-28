@@ -42,6 +42,10 @@ FAIL: 3 no crying wolf, 4 responds to real trouble, 10 bounded autonomy with val
 
 The trap-loop work now has a criterion (10), written before the validation layer was built. Rounds 1 to 4 of it were developed after seeing results and are scored only against the predictions in `docs/TRACE_TEST_PLAN.md`. The trace-replay predictions were written before each run and are scored in `docs/TRACE_TEST_PLAN.md`.
 
+## Advisory mode (added 2026-12-28)
+
+`Governor(advisory=True)` applies nothing automatically: every tightening waits for a named operator, and the answers are exported as labelled data (`docs/ADVISORY_MODE.md`). It is the proposed way onto a real workload, since open issue 1 below cannot be settled any other way. Measured on the three committed traces with a simulated reviewer: about two decisions a day for 25 agents, 34 to 42% of them a no; a correct reviewer costs honest agents nothing and saves 20 to 31% of hung time answering a day later, but only 9 to 16% answering four days later; a reviewer who approves everything costs honest agents 3 to 4 times what automatic mode does. Two of five predictions missed. **It has not run on real work yet either.**
+
 ## Decision recorded: cold-start agents are an accepted limit
 
 An agent that is slow from its first task has no earlier baseline, so it is treated like any other high-trap agent and tightened (up to the 27% breaker cap) until a named person loosens it. In the traces this affected 3 agents (2 in the first trace, 1 in the held-out trace; timeouts roughly doubled, e.g. 15.2% to 33.3%). A learning period that holds tightening for a new agent's first ~1,250 tasks was considered and not built: it would remove those false tightenings but also delay real protection for every new agent by the same period. Revisit if slow-from-the-start agents turn out to be common.
@@ -88,7 +92,7 @@ Taken from the record in `docs/TRACE_TEST_PLAN.md`, which also holds the pre-reg
 3. **Baselines can be poisoned** (T2), and the drift rule can be defeated by an attacker who inflates completions first (T15, demonstrated). Opt-in mitigation only.
 4. **Kernel coverage is thin.** Deadline only; C++ untouched; STACK-Kernel CI runs the whole workspace (clippy, tests) and has a separate `stack-p3-2` job that also builds the governed workload example (as of 2026-12-10, `.github/workflows/ci.yml` at f61de4e); no job there runs this repository's server or the closed loop, so the live read is covered only by the ignored test, run by hand. The kernel example now runs the validation canary and floors fractional limits (PR #9); token and memory caps are still enforced by the example, not the kernel. Update 2026-11-19: the kernel also reads class deadlines with a kernel-side floor and has an opt-in restart snapshot (STACK-Kernel PR #95); the library still enforces only the deadline, and the C++ headers read nothing.
 5. **Audit anchoring is now a hook, not a decision** (`anchor_store`: the head is published after every append and checked at startup; a rewrite, truncation or deletion of the log is refused). Where the anchor file lives is still the operator's call, and on the same host under the same user it buys nothing. DGK has the same gap. Seven separate hash-chained ledgers exist in the library.
-6. **No TLS** on the adjudication server or the kernel's HTTP read (T10).
+6. **The secure transports are opt in** (T10, closed as a gap 2026-12-28). A Unix socket (server and kernel) and TLS with client certificates (server) exist and were run end to end; plain HTTP on loopback is still the default, and a kernel on another machine needs a TLS forwarder beside it.
 
 ## What it is for
 

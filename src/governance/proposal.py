@@ -75,6 +75,17 @@ class ProposalStore:
         self._pending.append(proposal.proposal_id)
         return proposal
 
+    def restore_proposal(self, proposal_id, boundary_id, current_value, proposed_value, reason, direction,
+                         created_at, notes) -> AdaptationProposal:
+        """Put a recommendation back in the review queue under its original id (rebuilt from the audit log)."""
+        proposal = AdaptationProposal(
+            proposal_id=proposal_id, boundary_id=boundary_id, source_evidence=[], current_value=current_value,
+            proposed_value=proposed_value, reason=reason, direction=direction,
+            status=ProposalStatus.PENDING_REVIEW, created_at=created_at, notes=notes)
+        self.proposals[proposal_id] = proposal
+        self._pending.append(proposal_id)
+        return proposal
+
     def get_proposal(self, proposal_id: str) -> AdaptationProposal:
         if proposal_id not in self.proposals:
             raise KeyError(f"Proposal {proposal_id} not found")

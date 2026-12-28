@@ -11,6 +11,9 @@ loosening never is. This module is that adaptation step, on top of the governanc
 and the kernel reads the governed per-agent limit (GET /boundaries/<id>, or Governor.boundary_status) before
 its next execution. The kernel itself is not modified and nothing here is Rust or C++.
 
+With Governor(advisory=True) the same policy only RECOMMENDS: each tightening waits for a named operator, and the
+kernel keeps the old limit until one approves it (docs/ADVISORY_MODE.md).
+
 Per-agent boundaries, one per numeric limit (every one an UPPER bound, so smaller is stricter):
 
     deadline_exceeded -> stack.agent.<agent>.deadline_ns
@@ -193,6 +196,7 @@ class TrapBridge:
         self._slow_cache: Dict[tuple, float] = {}
         self._tallied: Dict[str, Deque[str]] = defaultdict(lambda: deque(maxlen=4096))   # trap ids already in the slice tally
         self._reviews: Dict[str, dict] = {}        # agent -> pending review of its deadline tightening
+        self._recommended: Dict[str, tuple] = {}   # boundary id -> (agent, suffix, proposal id) waiting for an operator
         self._restore_pending: set = set()         # boundary ids with a DEGRADED verdict awaiting a person
         self.verdicts: List[dict] = []             # every verdict issued, in order (also in the audit log)
         self._tasks: Dict[str, int] = defaultdict(int)   # transactions reported per agent (see observe_transactions)
@@ -224,9 +228,10 @@ class TrapBridge:
         """Make room for a new agent by forgetting the registered agent that has been quiet longest and whose
         limits were never tightened. A flood of throwaway ids then churns instead of locking later agents out
         for good (red team finding S3, docs/RED_TEAM.md). An agent whose limit was tightened is never evicted:
-        its boundary and its evidence must survive. Returns False when every agent has been tightened."""
+        its boundary and its evidence must survive (the same while a recommendation waits for an operator).
+        Returns False when every agent is protected."""
         candidates = [a for a in self._agents if not any(
-            self.boundary_id(a, s) in self._tightened_boundaries for _r, (s, _f) in REASON_TO_LIMIT.items())]
+            self.boundary_id(a, s) in self._tightened_boundaries or self.boundary_id(a, s) in self._recommended for _r, (s, _f) in REASON_TO_LIMIT.items())]
         if not candidates:
             return False
         victim = min(candidates, key=lambda a: self._last_seen.get(a, -1))
@@ -254,6 +259,7 @@ class TrapBridge:
         if not (ok_int(canary_tasks) and ok_int(canary_deadline_traps) and canary_tasks <= n
                 and canary_deadline_traps <= canary_tasks):
             canary_tasks, canary_deadline_traps = 0, 0
+        self._adopt_decisions(key)
         self._review_if_due(key)            # over completed slices only: this slice's traps are not in yet
         self._touch(key)
         self._tasks[key] += n
@@ -466,6 +472,7 @@ class TrapBridge:
                 self.counts["rejected_input"] += 1
                 continue
             self.counts["class_reply_" + str(reply.get("status"))] += 1
+            self._note_recommendation(bid, agent, "class", reply)
             if reply.get("status") not in ("applied", "applied_clamped"):
                 # The governor logs a breaker hold once per hold episode, not per request, so the bridge records each
                 # refused request itself: every class decision is then in the log.
@@ -521,6 +528,27 @@ class TrapBridge:
         if self.policy.canary_key:
             plan["key"] = self.policy.canary_key
         return plan
+
+    def _adopt_decisions(self, agent: str) -> None:
+        """Advisory mode: an operator may have decided a recommendation since this agent's last report. An approved
+        one is a tightening like any other, so it gets the same canary review and is never evicted."""
+        for bid, (a, suffix, pid) in list(self._recommended.items()):
+            if a != agent:
+                continue
+            status = self.gov.proposals.get_proposal(pid).status.value
+            if status == "pending_review":
+                continue
+            del self._recommended[bid]
+            self.counts[f"recommendation_{status}"] += 1
+            if status == "applied":
+                self._tightened_boundaries.add(bid)
+                b = self.gov.boundaries.get_boundary(bid)
+                self._schedule_review(agent, suffix, {"version": b.version, "limit_after": float(b.current_limit)})
+
+    def _note_recommendation(self, bid: str, agent: str, suffix: str, reply: dict) -> None:
+        if reply.get("status") == "recommended":
+            self._recommended[bid] = (agent, suffix, reply["proposal_id"])
+            self.counts["recommended"] += 1
 
     def _schedule_review(self, agent: str, suffix: str, reply: dict) -> None:
         """Each applied tightening (re)starts the review episode: the first verdict comes validate_after slices after
@@ -726,6 +754,7 @@ class TrapBridge:
             return None
         window.clear()  # the next tightening needs a fresh pattern
         stamps.clear()
+        self._note_recommendation(self.boundary_id(agent, suffix), agent, suffix, reply)
         if reply.get("status") in ("applied", "applied_clamped"):
             self._tightened_boundaries.add(self.boundary_id(agent, suffix))
             self._schedule_review(agent, suffix, reply)

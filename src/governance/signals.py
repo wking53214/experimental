@@ -8,11 +8,12 @@ and every request goes through the same guards as the built-in detectors: the us
 circuit breaker, the cooldown, the audit log.
 
   propose_tightening  applies a tighter limit now, or says why not. It can never raise a limit.
+                      With Governor(advisory=True) it only recommends: an operator decides.
   request_loosening   never changes anything: it queues a proposal for a named operator to decide.
   boundary_status     read only.
 
 Policy outcomes come back as a status dict (applied, applied_clamped, held, at_floor, rejected,
-duplicate, pending_review). Misuse raises: ValueError for bad input, PermissionError for a source that
+duplicate, pending_review; in advisory mode recommended, recommendation_open, muted). Misuse raises: ValueError for bad input, PermissionError for a source that
 cannot authenticate, KeyError for an unknown boundary.
 """
 from __future__ import annotations
@@ -126,6 +127,9 @@ class SignalInterface:
             self._remember(idempotency_key, res)
             return res
 
+        if g.advisory:
+            return self._recommend(boundary_id, current, target, clamped, reason, evidence, idempotency_key, base)
+
         hold = g._tightening_hold(boundary_id)
         if hold:
             if boundary_id not in g._hold_open:
@@ -171,6 +175,25 @@ class SignalInterface:
         self._remember(idempotency_key, res)
         return res
 
+    def _recommend(self, boundary_id, current, target, clamped, reason, evidence, key, base) -> dict:
+        """Advisory mode: queue the tightening for an operator. The limit does not change here."""
+        g = self.gov
+        block = g.recommendation_block(boundary_id)
+        if block:  # not remembered: the same event may be recommended once an operator has decided
+            return {**base, "status": block[0], "limit_after": current, "reason": block[1],
+                    "proposal_id": g._open_recommendation.get(boundary_id)}
+        proposal = g.proposals.create_proposal(
+            boundary_id=boundary_id, source_evidence=[], current_value=current, proposed_value=target,
+            reason=f"[{base['source']}] {reason}".strip(), direction=AdaptationDirection.TIGHTEN)
+        proposal, _ = g.authorize_proposal(proposal, signal={
+            "source": base["source"], "evidence": evidence, "idempotency_key": key,
+            "identity_verified": base["identity_verified"]})
+        res = {**base, "status": "recommended", "limit_after": current, "recommended_limit": target,
+               "clamped_to_floor": clamped, "proposal_id": proposal.proposal_id,
+               "reason": "advisory mode: waiting for a named operator; nothing has changed"}
+        self._remember(key, res)
+        return res
+
     # ---------- loosening requests (never applied here) ----------
     def request_loosening(self, boundary_id: str, *, requested_by: str, new_limit: float, reason: str = "",
                           evidence: Any = None, credential: Optional[str] = None,
@@ -214,6 +237,7 @@ class SignalInterface:
         used = g._auto_tightenings.get(boundary_id, 0)
         hold = g._tightening_hold(boundary_id)
         return {"boundary_id": boundary_id, "limit": b.current_limit, "version": b.version,
+                "mode": "advisory" if g.advisory else "automatic",
                 "original_limit": original, "usability_floor": float(original) * 0.20,
                 "automatic_tightenings_since_acknowledgement": used,
                 "remaining_before_breaker": None if cap is None else max(0, cap - used),
