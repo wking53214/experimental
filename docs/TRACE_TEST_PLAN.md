@@ -1480,3 +1480,26 @@ No pre-registered predictions for this one; the 8 tests were written with the co
 | C2 | With identical rules, the honest-regressed cost at 128 slices differs between one-way and two-way by at most 0.5 points, under both triggers. |
 | C3 | Without the excess release, the honest-regressed cost at 128 slices is at most 0.5 points under both one-way limiters. |
 | C4 | Removing the excess release loses at most 1.0 point of saved share on any pattern (these attackers do not inflate their completions; round 10c shows the release matters against ones that do). |
+
+### Round 27 results (`experiments/stack_trace_round27.json`, scored by `experiments/score_round27.py`; predictions committed in 8456887 at 15:37:02 UTC on 2026-12-28, run launched after and took 185 s)
+
+Honest permanently slowed program, cost in points / seeds tightened of 20:
+
+| policy | 32 slices | 64 | 128 |
+|---|---|---|---|
+| `recommended` | 0.24 / 2 | 0.87 / 6 | 2.62 / 10 |
+| `twoway_bridge_h16` | 0.24 / 2 | 0.87 / 6 | 2.62 / 10 |
+| `recommended_slice` | 0.24 / 2 | 1.08 / 7 | 3.02 / 10 |
+| `twoway_bridge_slice_h16` | 0.24 / 2 | 1.08 / 7 | 3.02 / 10 |
+| `recommended_noexcess` | 0.00 / 0 | 0.00 / 0 | 0.00 / 0 |
+| `recommended_slice_noexcess` | 0.00 / 0 | 0.21 / 1 | 0.52 / 1 |
+| `twoway_h16` | 0.00 / 0 | 0.21 / 1 | 0.52 / 1 |
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| C1 | identical rules: saved share within 2.0 points everywhere | largest gap 1.62 (original trigger), 0.29 (per-slice) | Yes |
+| C2 | identical rules: honest-regressed cost at 128 slices within 0.5 | 0.00 and 0.00 | Yes |
+| C3 | without the excess release, cost at most 0.5 at 128 slices | 0.00 (original trigger); **0.52** (per-slice) | **No**, by 0.02 |
+| C4 | removing the release loses at most 1.0 point of saving on these patterns | 0.00 | Yes |
+
+**What this corrects.** Round 15's reading 3, "the one-way limiter's honest-agent cost grows with run length, and the two-way limiter's does not", was wrong. The cost comes from the excess release and appears in either direction: an honest program that stays slow never produces a calm slice, so a two-way limiter does not recover either. Round 15's two-way limiter looked cheaper because it has no release. The 3.3-point saving gap of round 15, and round 14's 3 points on a period-16 pulser, compared limiters with different step rules; on the period-16 pattern here (`calm-94`) identical rules give no gap.
