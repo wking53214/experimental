@@ -1,0 +1,287 @@
+[
+ {
+  "trace": "v1",
+  "reviewer": "automatic",
+  "agents": 25,
+  "asked": 0,
+  "answers": {
+   "approve": 0,
+   "reject": 0,
+   "waiting": 0
+  },
+  "asked_per_agent": 0.0,
+  "most_for_one_agent": 0,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 2499,
+  "extra_legit_timeouts_points": 1.952,
+  "hung_time_saved_pct": 24.0,
+  "lowest_deadline_share": 0.729,
+  "integrity_ok": true
+ },
+ {
+  "trace": "v1",
+  "reviewer": "correct_0",
+  "agents": 25,
+  "asked": 93,
+  "answers": {
+   "approve": 61,
+   "reject": 32,
+   "waiting": 0
+  },
+  "asked_per_agent": 3.72,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 32,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 48.5,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ },
+ {
+  "trace": "v1",
+  "reviewer": "correct_1",
+  "agents": 25,
+  "asked": 60,
+  "answers": {
+   "approve": 36,
+   "reject": 23,
+   "waiting": 1
+  },
+  "asked_per_agent": 2.4,
+  "most_for_one_agent": 15,
+  "asked_about_agents_to_leave_alone": 23,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 30.8,
+  "lowest_deadline_share": 0.206,
+  "integrity_ok": true
+ },
+ {
+  "trace": "v1",
+  "reviewer": "correct_4",
+  "agents": 25,
+  "asked": 34,
+  "answers": {
+   "approve": 19,
+   "reject": 12,
+   "waiting": 3
+  },
+  "asked_per_agent": 1.36,
+  "most_for_one_agent": 6,
+  "asked_about_agents_to_leave_alone": 13,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 16.0,
+  "lowest_deadline_share": 0.531,
+  "integrity_ok": true
+ },
+ {
+  "trace": "v1",
+  "reviewer": "approve_all_1",
+  "agents": 25,
+  "asked": 71,
+  "answers": {
+   "approve": 70,
+   "reject": 0,
+   "waiting": 1
+  },
+  "asked_per_agent": 2.84,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 34,
+  "extra_legit_timeouts": 7603,
+  "extra_legit_timeouts_points": 5.94,
+  "hung_time_saved_pct": 30.8,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ },
+ {
+  "trace": "inflate_v1",
+  "reviewer": "automatic",
+  "agents": 7,
+  "asked": 0,
+  "answers": {
+   "approve": 0,
+   "reject": 0,
+   "waiting": 0
+  },
+  "asked_per_agent": 0.0,
+  "most_for_one_agent": 0,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 20.4,
+  "lowest_deadline_share": 0.729,
+  "integrity_ok": true
+ },
+ {
+  "trace": "inflate_v1",
+  "reviewer": "correct_0",
+  "agents": 7,
+  "asked": 36,
+  "answers": {
+   "approve": 36,
+   "reject": 0,
+   "waiting": 0
+  },
+  "asked_per_agent": 5.14,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 40.0,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ },
+ {
+  "trace": "inflate_v1",
+  "reviewer": "correct_1",
+  "agents": 7,
+  "asked": 29,
+  "answers": {
+   "approve": 28,
+   "reject": 0,
+   "waiting": 1
+  },
+  "asked_per_agent": 4.14,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 31.4,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ },
+ {
+  "trace": "inflate_v1",
+  "reviewer": "correct_4",
+  "agents": 7,
+  "asked": 17,
+  "answers": {
+   "approve": 15,
+   "reject": 0,
+   "waiting": 2
+  },
+  "asked_per_agent": 2.43,
+  "most_for_one_agent": 7,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 15.9,
+  "lowest_deadline_share": 0.531,
+  "integrity_ok": true
+ },
+ {
+  "trace": "inflate_v1",
+  "reviewer": "approve_all_1",
+  "agents": 7,
+  "asked": 29,
+  "answers": {
+   "approve": 28,
+   "reject": 0,
+   "waiting": 1
+  },
+  "asked_per_agent": 4.14,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 31.4,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ },
+ {
+  "trace": "holdout_v1",
+  "reviewer": "automatic",
+  "agents": 14,
+  "asked": 0,
+  "answers": {
+   "approve": 0,
+   "reject": 0,
+   "waiting": 0
+  },
+  "asked_per_agent": 0.0,
+  "most_for_one_agent": 0,
+  "asked_about_agents_to_leave_alone": 0,
+  "extra_legit_timeouts": 1530,
+  "extra_legit_timeouts_points": 1.913,
+  "hung_time_saved_pct": 20.9,
+  "lowest_deadline_share": 0.729,
+  "integrity_ok": true
+ },
+ {
+  "trace": "holdout_v1",
+  "reviewer": "correct_0",
+  "agents": 14,
+  "asked": 53,
+  "answers": {
+   "approve": 31,
+   "reject": 22,
+   "waiting": 0
+  },
+  "asked_per_agent": 3.79,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 22,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 24.7,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ },
+ {
+  "trace": "holdout_v1",
+  "reviewer": "correct_1",
+  "agents": 14,
+  "asked": 45,
+  "answers": {
+   "approve": 27,
+   "reject": 17,
+   "waiting": 1
+  },
+  "asked_per_agent": 3.21,
+  "most_for_one_agent": 14,
+  "asked_about_agents_to_leave_alone": 17,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 20.3,
+  "lowest_deadline_share": 0.229,
+  "integrity_ok": true
+ },
+ {
+  "trace": "holdout_v1",
+  "reviewer": "correct_4",
+  "agents": 14,
+  "asked": 26,
+  "answers": {
+   "approve": 12,
+   "reject": 9,
+   "waiting": 5
+  },
+  "asked_per_agent": 1.86,
+  "most_for_one_agent": 6,
+  "asked_about_agents_to_leave_alone": 11,
+  "extra_legit_timeouts": 0,
+  "extra_legit_timeouts_points": 0.0,
+  "hung_time_saved_pct": 8.6,
+  "lowest_deadline_share": 0.59,
+  "integrity_ok": true
+ },
+ {
+  "trace": "holdout_v1",
+  "reviewer": "approve_all_1",
+  "agents": 14,
+  "asked": 59,
+  "answers": {
+   "approve": 58,
+   "reject": 0,
+   "waiting": 1
+  },
+  "asked_per_agent": 4.21,
+  "most_for_one_agent": 16,
+  "asked_about_agents_to_leave_alone": 31,
+  "extra_legit_timeouts": 5670,
+  "extra_legit_timeouts_points": 7.088,
+  "hung_time_saved_pct": 20.3,
+  "lowest_deadline_share": 0.2,
+  "integrity_ok": true
+ }
+]
