@@ -16,7 +16,7 @@ What is recorded: tool name, start and end time, Claude Code's own duration, whe
 
 Good to know:
 
-- Only the computer where it is installed is recorded. A cloud session is a fresh machine each time, so its recordings are lost with it.
+- Only the computer where it is installed is recorded. A cloud session is a fresh machine each time, so use its own transcript instead: [CLOUD.md](CLOUD.md).
 - A tool is judged in groups of 25 calls, so rarely used tools take a while.
 - A call you cancelled, or refused at the permission prompt, never reports an ending. Those are counted but not judged, although a cancelled call may well have been the stuck one.
 - Limits start at 60 s (15 minutes for subagents). Questions, plan approval and other tools that wait for you are left out.

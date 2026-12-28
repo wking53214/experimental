@@ -40,6 +40,10 @@ python scripts/advisory_report.py /var/lib/gov/audit.jsonl --csv decisions.csv
 
 `tools/shadow/` records the timing of your Claude Code tool calls and `advise.py` puts them through this mode: each tool is an agent, a call that ran past the tool's paper limit is a trap, and you are the operator. It is the first source of real decisions in this project. How to use it: `tools/shadow/README.md`.
 
+Cloud sessions need no recorder: `advise.py --transcript auto` reads the session's own transcript (`tools/shadow/CLOUD.md`).
+
+**First real decision (2026-12-28).** From one long cloud coding session: 139 calls timed (79 more ran side by side and could not be), 133 of them shell commands, of which 14 (10.5%) ran past 60 s. The policy asked once, about 10 of 75 commands taking 74 to 277 s. The owner's answer was **real work**: test runs, simulations and one wait, all of which finished. So the first recommendation this policy ever made on real work was wrong. Read it as one data point with a flaw: the question was put with "real work" marked as recommended, by the same agent that made the calls. Questions are neutral from now on.
+
 What the answers can and cannot show:
 
 - They test **whether the 1% rate rule asks about the right thing on real work**. The share of yes answers is the number to watch. Public coding-agent latencies (round 16 in `docs/TRACE_TEST_PLAN.md`) suggest honest tools often exceed 1%, so expect many a no; that is a finding, not a failure of the run.

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools" / "shadow"))
 import advise
 import install
 import shadow_report
+import transcript_calls
 from integrations.stack_traps import TrapBridge, TrapPolicy
 from src.governance.governor import Governor
 
@@ -165,7 +166,7 @@ def adv(home, **kw):
 
 
 def close(a):
-    a._lock.close()
+    a.close()
 
 
 class TestAdvisor:
@@ -283,3 +284,72 @@ class TestAdvisor:
 
     def test_no_recording_yet_says_how_to_start(self, home, capsys):
         assert advise.main(["--home", str(home)]) == 0 and "install.py" in capsys.readouterr().out
+
+    def test_nothing_but_three_files_is_left_in_the_folder(self, home):
+        Log(home).slices("Bash", 8, over=2)
+        a = adv(home); a.update(); a.decide(a.waiting()[0], stuck=True); close(a)
+        assert sorted(p.name for p in home.iterdir()) == ["advisor-state.json", "calls.jsonl", "decisions.jsonl"]
+
+
+def transcript(path, calls, together=()):
+    """calls: (id, tool, start, seconds or None for no result, input). Ids listed in `together` share one message."""
+    from datetime import datetime, timezone
+    stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+    out = [{"type": "attachment", "timestamp": stamp(1e9)}, {"type": "user", "timestamp": stamp(1e9), "message": {"content": "hi"}}]
+    for i, tool, t, s, inp in calls:
+        out.append({"type": "assistant", "timestamp": stamp(t), "message": {
+            "id": "m-both" if i in together else f"m-{i}", "content": [{"type": "tool_use", "id": i, "name": tool, "input": inp}]}})
+        if s is not None:
+            out.append({"type": "user", "timestamp": stamp(t + s), "message": {"content": [
+                {"type": "tool_result", "tool_use_id": i, "is_error": False, "content": "OUTPUT-SECRET"}]}})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not json\n" + "\n".join(map(json.dumps, out)) + "\n")
+
+
+class TestTranscript:
+    def test_times_come_out_and_content_does_not(self, tmp_path):
+        transcript(tmp_path / "s.jsonl", [("a", "Bash", 1e9, 75.5, {"command": "SECRET"})])
+        got = transcript_calls.read(tmp_path / "s.jsonl")
+        assert got["calls"][1]["dur_ms"] == 75500 and got["calls"][1]["ok"] and "SECRET" not in json.dumps(got)
+
+    def test_side_by_side_and_unfinished_calls_are_left_out(self, tmp_path):
+        transcript(tmp_path / "s.jsonl", [("a", "Bash", 1e9, 90, {}), ("b", "Read", 1e9, 90, {}), ("c", "Bash", 1e9 + 99, 3, {}),
+                                          ("d", "Bash", 1e9 + 200, None, {})], together=("a", "b"))
+        got = transcript_calls.read(tmp_path / "s.jsonl")
+        assert {r["id"] for r in got["calls"]} == {"c"} and got["shared"] == 2 and got["unfinished"] == 1
+
+    def test_helper_agents_count_too(self, tmp_path):
+        transcript(tmp_path / "s.jsonl", [("a", "Bash", 1e9, 2, {})])
+        transcript(tmp_path / "s" / "subagents" / "agent-1.jsonl", [("z", "WebFetch", 1e9, 20, {})])
+        assert {r["tool"] for r in transcript_calls.read(tmp_path / "s.jsonl")["calls"]} == {"Bash", "WebFetch"}
+
+    def test_the_newest_main_transcript_is_the_running_session(self, tmp_path):
+        for n, t in (("p/old.jsonl", 1), ("p/new.jsonl", 9), ("p/new/subagents/agent-x.jsonl", 99)):
+            transcript(tmp_path / n, []); os.utime(tmp_path / n, (t, t))
+        assert transcript_calls.newest(tmp_path).name == "new.jsonl"
+
+    def test_the_cloud_way_from_transcript_to_saved_answer(self, tmp_path, capsys):
+        t, h = tmp_path / "s.jsonl", tmp_path / "keep"
+        calls = [(f"c{i}", "Bash", 1e9 + 1000 * i, 400 if i % 6 == 0 else 2, {"description": f"job {i}"}) for i in range(60)]
+        transcript(t, calls)
+        go = lambda *x: advise.main([*x, "--home", str(h)])
+        assert go("--transcript", str(t), "--no-input") == 0
+        out = capsys.readouterr().out
+        assert "[1] Bash" in out and "400 s   job 6" in out                    # shown to the person ...
+        assert "job" not in "".join(p.read_text() for p in h.iterdir())         # ... and never saved
+        assert go("answer", "1", "real", "test", "runs") == 0 and "0 left" in capsys.readouterr().out
+        size = (h / "calls.jsonl").stat().st_size
+        assert go("--transcript", str(t), "--no-input") == 0                    # again: nothing is counted twice
+        assert (h / "calls.jsonl").stat().st_size == size and "Nothing to decide" in capsys.readouterr().out
+        from scripts import advisory_report
+        assert advisory_report.main([str(h / "decisions.jsonl")] * 2) == 0
+        assert json.loads(capsys.readouterr().out)["rejected"] == 2             # several logs make one table
+
+    @pytest.mark.parametrize("bad", [["answer"], ["answer", "1"], ["answer", "0", "real"], ["answer", "1", "maybe"], ["raise", "Bash"]])
+    def test_unclear_answers_are_refused(self, tmp_path, bad):
+        with pytest.raises(SystemExit):
+            advise.main([*bad, "--home", str(tmp_path)])
+
+    def test_answering_what_is_not_there(self, tmp_path):
+        with pytest.raises(SystemExit, match="no number 1"):
+            advise.main(["answer", "1", "real", "--home", str(tmp_path)])
