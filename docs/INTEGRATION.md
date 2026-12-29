@@ -8,7 +8,7 @@ The detectors in this repository are replaceable and, on real telemetry, not yet
 |---|---|---|
 | `propose_tightening(boundary, source=, new_limit= or factor=, reason=, evidence=, idempotency_key=, credential=)` | Lowers the limit now, or says why not | **No.** A request that is not lower is `rejected`. |
 | `request_loosening(boundary, requested_by=, new_limit=, reason=, ...)` | Queues a proposal for a named operator. Nothing changes. | Only through an operator's own decision, with their credential. |
-| `boundary_status(boundary)` | Read only: limit, floor, breaker budget left, held or not, pending requests | n/a |
+| `boundary_status(boundary)` | Read only: limit, floor, breaker budget left, held or not, pending requests, and `last_raise`: the newest approved raise (version, limit, approval id, who approved it, whether that name was checked against a credential), or null | n/a |
 
 Same three over HTTP: `POST /signals/tighten`, `POST /signals/loosen-request`, `GET /boundaries/<id>`.
 
