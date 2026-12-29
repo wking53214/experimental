@@ -228,6 +228,22 @@ class SignalInterface:
         return res
 
     # ---------- read only ----------
+    def _last_raise(self, boundary_id: str) -> Optional[dict]:
+        """The newest step that raised this limit and who approved it, or None if it was never raised. The kernel
+        refuses to follow a limit back up without this (P3-2 deadline contract v1, rule 4). It is this service's
+        own statement: it separates an approved raise from a mistake, not from a service somebody has taken over."""
+        store = self.gov.boundaries
+        versions = store.boundaries[boundary_id].versions
+        for v in sorted(versions, reverse=True):
+            grant_id = store.authorized_loosenings.get((boundary_id, v))
+            if grant_id is None:
+                continue
+            decision = next((d for d in reversed(self.gov.authority.decisions) if d.grant_id == grant_id), None)
+            return {"version": v, "limit": versions[v].current_limit, "approval_id": grant_id,
+                    "approved_by": decision.decided_by if decision else None,
+                    "approver_verified": bool(decision and decision.identity_verified)}
+        return None
+
     def boundary_status(self, boundary_id: str) -> dict:
         g = self.gov
         b, _ = self._current_numeric(boundary_id)
@@ -241,5 +257,5 @@ class SignalInterface:
                 "original_limit": original, "usability_floor": float(original) * 0.20,
                 "automatic_tightenings_since_acknowledgement": used,
                 "remaining_before_breaker": None if cap is None else max(0, cap - used),
-                "held": bool(hold), "hold_reason": hold,
+                "held": bool(hold), "hold_reason": hold, "last_raise": self._last_raise(boundary_id),
                 "pending_operator_requests": len([p for p in g.list_pending_review() if p.boundary_id == boundary_id])}
