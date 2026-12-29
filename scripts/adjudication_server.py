@@ -16,11 +16,12 @@ import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import TCPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from integrations.deadline_events import DeadlineIntake, OutOfStep, StateError
 from src.governance.governor import Governor
 from src.governance.operators import OperatorRegistry
 from src.governance.proposal import AdaptationDirection
@@ -71,6 +72,22 @@ GOV = Governor(store_path="/tmp/phase11_http_gov", use_semantic=True,  # nosec B
 ADJUDICATION_TOKEN = os.environ.get("ADJUDICATION_TOKEN", "").strip()
 MAX_BODY_BYTES = 1_000_000
 DECISIONS = ("approve", "approve_loosen", "approve_disable", "reject", "rejected")
+
+
+def _deadline_intake():
+    """The deadline event intake, if ADJUDICATION_DEADLINE_STATE names a file for it. It needs advisory mode, so events
+    can only lead to recommendations, and the audit log, which holds the other half of what it saves."""
+    path = (os.environ.get("ADJUDICATION_DEADLINE_STATE") or "").strip()
+    if not path:
+        return None
+    if not (os.environ.get("ADJUDICATION_AUDIT_LOG") or "").strip():
+        raise SystemExit("ADJUDICATION_DEADLINE_STATE needs ADJUDICATION_AUDIT_LOG")
+    if not GOV.advisory:
+        raise SystemExit("ADJUDICATION_DEADLINE_STATE needs ADJUDICATION_ADVISORY=1: events must not tighten on their own")
+    return DeadlineIntake(GOV, path, max_age_s=float((os.environ.get("ADJUDICATION_DEADLINE_MAX_AGE_S") or "60").strip()))
+
+
+EVENTS = _deadline_intake()
 
 
 def _parse_operator_tokens(spec: str) -> dict:
@@ -241,13 +258,14 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _check_source_scope(self, method, path):
-        """A source token reaches only the signal endpoints, boundary status and health."""
+        """A source token reaches only the signal and deadline event endpoints, boundary status and health."""
         if self._source_name() is None:
             return
-        ok = path == "/health" or (method == "POST" and path in ("/signals/tighten", "/signals/loosen-request")) \
+        ok = path in ("/health", "/deadline-events", "/deadline-status") \
+            or (method == "POST" and path in ("/signals/tighten", "/signals/loosen-request")) \
             or (method == "GET" and path.startswith("/boundaries/") and path.count("/") == 2)
         if not ok:
-            raise BadRequest("a source credential may only send signals and read boundary status", 403)
+            raise BadRequest("a source credential may only send signals and deadline events and read boundary status", 403)
 
     def _signal_identity(self, data, token_operator):
         """(source, credential) for a signal request."""
@@ -306,6 +324,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, GOV.boundary_status(bid))
             except KeyError:
                 return self._json(404, {"error": f"boundary {bid} not found"})
+        if path in ("/deadline-events", "/deadline-status"):
+            if EVENTS is None:
+                raise BadRequest("this server takes no deadline events (ADJUDICATION_DEADLINE_STATE is not set)", 404)
+            if path == "/deadline-status":
+                return self._json(200, EVENTS.status())
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                return self._json(200, EVENTS.position(q.get("kernel_id", [""])[0], q.get("origin", ["supervisor"])[0]))
+            except ValueError as e:
+                raise BadRequest(str(e))
         if path == "/audit":
             ok, problem = GOV.audit.verify()
             return self._json(200, {"length": len(GOV.audit.entries), "head": GOV.audit.head,
@@ -351,6 +379,23 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest(str(e))
         return self._json(200, result)
 
+    def _deadline_events(self, batch, token_operator):
+        """One batch from a kernel's reporter. 200 means it is saved; anything else means send again."""
+        if EVENTS is None:
+            raise BadRequest("this server takes no deadline events (ADJUDICATION_DEADLINE_STATE is not set)", 404)
+        bound = self._source_name()
+        if SOURCE_TOKENS and not bound:
+            raise BadRequest("source tokens are configured: send events with the reporter's own", 403)
+        try:
+            return self._json(200, EVENTS.accept(batch, bound or token_operator or "kernel-deadline-events",
+                                                 self._presented_token() if bound else None))
+        except OutOfStep as e:
+            return self._json(409, {"error": str(e), "expected": e.expected})
+        except StateError as e:
+            return self._json(503, {"error": str(e)})
+        except ValueError as e:
+            raise BadRequest(str(e))
+
     def _post(self):
         _sync_operators()
         _sync_sources()
@@ -362,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
         data = self._read_json()
         if path in ("/signals/tighten", "/signals/loosen-request"):
             return self._signal(path, data, token_operator)
+        if path == "/deadline-events":
+            return self._deadline_events(data, token_operator)
         if path == "/boundaries":
             bid = _required_str(data, "boundary_id") if "boundary_id" in data else "demo"
             limit = _finite_positive(data, "initial_limit") if "initial_limit" in data else 100.0
