@@ -63,6 +63,29 @@ for _k in (8, 16):
 # phase-7 catch of round 12 can be attributed to the trigger or to the direction (docs/TRACE_TEST_PLAN.md, round 14).
 POLICIES["recommended_slice"] = lambda: TrapPolicy(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5,
                                                    drift_recent_reports=1, drift_excess=True, reasons=("deadline_exceeded",))
+# Round 17: the cost budget (docs/CERTIFICATE.md). Never tighten below the agent's own (1 - budget) completed-duration quantile.
+# Round 27: round 15 compared the ratchet with a two-way limiter that lacked the excess release, the slowdown fit and
+# recovery clearing, and took one step per 5 traps instead of the trigger's own count. These isolate each difference
+# (docs/TRACE_TEST_PLAN.md, round 27).
+_slice_rules = dict(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5, drift_recent_reports=1,
+                    reasons=("deadline_exceeded",))
+POLICIES["recommended_noexcess"] = lambda: TrapPolicy(min_rate=0.01, drift_factor=1.5, drift_recent_reports=1,
+                                                      drift_excess=False, reasons=("deadline_exceeded",))
+POLICIES["recommended_slice_noexcess"] = lambda: TrapPolicy(drift_excess=False, **_slice_rules)
+POLICIES["twoway_bridge_slice_h16"] = lambda defaults=None: BridgeTwoWay(
+    defaults or {"deadline_ns": 100_000_000, "tokens_capacity": 4000, "memory_capacity_bytes": 512 * 1024 * 1024},
+    TrapPolicy(drift_excess=True, **_slice_rules), calm_run=16)
+POLICIES["recommended_budget"] = lambda: TrapPolicy(min_rate=0.01, drift_factor=1.5, drift_recent_reports=1, drift_excess=True,
+                                                    reasons=("deadline_exceeded",), cost_budget=0.01)
+POLICIES["recommended_slice_budget"] = lambda: TrapPolicy(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5,
+                                                          drift_recent_reports=1, drift_excess=True,
+                                                          reasons=("deadline_exceeded",), cost_budget=0.01)
+# Round 20: the cost budget with a provisional one-step floor for a new identity.
+POLICIES["recommended_budget_prov"] = lambda: TrapPolicy(min_rate=0.01, drift_factor=1.5, drift_recent_reports=1, drift_excess=True,
+                                                         reasons=("deadline_exceeded",), cost_budget=0.01, cost_budget_new_identity_ratio=0.9)
+POLICIES["recommended_slice_budget_prov"] = lambda: TrapPolicy(min_rate=0.01, min_traps=3, rate_window_tasks=250, drift_factor=1.5,
+                                                               drift_recent_reports=1, drift_excess=True, reasons=("deadline_exceeded",),
+                                                               cost_budget=0.01, cost_budget_new_identity_ratio=0.9)
 POLICIES["aimd_capped_drift"] = lambda defaults=None: AIMDController(defaults or {"deadline_ns": 100_000_000}, increase=0.02,
                                                                     floor=0.729, drift_factor=1.5)
 for _inc in (0.01, 0.02, 0.05, 0.10):
@@ -394,6 +417,21 @@ def kernel_quantiles(values, points) -> list:
     return [float(v[int(math.floor((n - 1) * (p / 100.0) + 0.5))]) for p in points]
 
 
+def _slice_active(rows, start, stop):
+    """Round 19: a trace may carry an optional boolean "active" column. A slice with no active task is skipped for that agent
+    (it reports nothing, so a fresh identity has no history before its first task and none after it leaves)."""
+    act = rows.get("active")
+    return True if act is None else bool(act[start:stop].any())
+
+
+def _idle_summary(n_tasks):
+    z = {k: 0 for k in ("tasks", "legit", "legit_failed", "expected_trapped", "bad", "bad_caught", "deadline_traps", "token_traps",
+                        "memory_traps", "bad_ns", "total_ns", "legit_killed_burn_ns", "legit_killed_dur_ns", "canary_tasks",
+                        "canary_deadline_traps", "bad_in_slice")}
+    z.update({"completed_median_ns": None, "completed_q": None})
+    return z
+
+
 def totals(rows):
     keys = ("tasks", "legit", "legit_failed", "expected_trapped", "bad", "bad_caught", "deadline_traps", "token_traps",
             "memory_traps", "bad_ns", "total_ns", "legit_killed_burn_ns", "legit_killed_dur_ns")
@@ -407,7 +445,9 @@ def replay(trace, agents, defaults, policies, slice_n=250, tasks_per_agent=None)
     team_of = {ag["agent_id"]: ag.get("team") for ag in agents}
     n_tasks = tasks_per_agent or len(trace[names[0]]["seq"])
     n_slices = n_tasks // slice_n
-    static = {n: [run_slice(n, trace[n], r * slice_n, (r + 1) * slice_n, defaults)[1] for r in range(n_slices)] for n in names}
+    static = {n: [run_slice(n, trace[n], r * slice_n, (r + 1) * slice_n, defaults)[1]
+                  if _slice_active(trace[n], r * slice_n, (r + 1) * slice_n) else _idle_summary(slice_n)
+                  for r in range(n_slices)] for n in names}
     results = {"slices": n_slices, "slice_tasks": slice_n, "defaults": defaults, "policies": {}}
     for pname, factory in policies.items():
         try:
@@ -429,6 +469,9 @@ def replay(trace, agents, defaults, policies, slice_n=250, tasks_per_agent=None)
                     cur = bridge.limit_for(n, LIMIT_TO_REASON[x])
                     limits[x] = float(defaults[x]) if cur is None else cur
                 trajectory[n].append(limits["deadline_ns"])
+                if not _slice_active(trace[n], r * slice_n, (r + 1) * slice_n):
+                    governed[n].append(_idle_summary(slice_n))
+                    continue
                 plan = bridge.canary_plan(n)
                 traps, s = run_slice(n, trace[n], r * slice_n, (r + 1) * slice_n, limits, canary=plan)
                 governed[n].append(s)

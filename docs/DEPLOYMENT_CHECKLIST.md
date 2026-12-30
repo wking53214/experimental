@@ -4,6 +4,8 @@ What someone has to decide or set up before this runs anywhere but a research la
 
 ## 1. Put the audit anchor out of the governor's reach (T8)
 
+For the demo HTTP server, start it with `ADJUDICATION_SECURE_MODE=1`: it refuses to start without per-operator tokens, an audit log and an anchor file (`ADJUDICATION_ANCHOR_FILE`). The location of that file is still your decision, as below.
+
 `Governor(anchor_store=FileAnchorStore(path))` publishes the log's head after every write and refuses to start if the log was rewritten, truncated or deleted. It only means something if `path` is somewhere the governor's process can append to but cannot rewrite:
 
 - a file owned by a different user, `chattr +a` set, the governor's user granted append through a group or a setgid directory; or
@@ -11,9 +13,26 @@ What someone has to decide or set up before this runs anywhere but a research la
 
 On the same host under the same user it catches nothing. `tests/test_audit_anchor.py` demonstrates both outcomes. Decide the location, write it down, and check it on a schedule (someone should run `verify()` against the anchor from a third place).
 
-## 2. Put TLS in front of every HTTP path (T10)
+## 2. Choose the transport (T10)
 
-The adjudication server and the kernel's limit reads are plain HTTP, and the shared token travels in clear. A reverse proxy with TLS (and client certificates for the kernel, if the proxy supports them) is enough for the prototype's surface. Do not expose either port without it.
+The default is still plain HTTP on loopback. Pick one of these before tokens matter:
+
+- **Kernel and server on one machine: a Unix socket.** `ADJUDICATION_UNIX_SOCKET=/run/gov/gov.sock`, and `UnixSource` in the kernel. No TCP port is opened unless `ADJUDICATION_PORT` is also set. The file is owner-only (600); if the kernel runs as another user, put both in a group and set `ADJUDICATION_UNIX_SOCKET_MODE=660`. Keep it in a directory only the server's user can write to: whoever can create a file at that path can pose as the server.
+- **Different machines: TLS with client certificates.** `ADJUDICATION_TLS_CERT`, `ADJUDICATION_TLS_KEY`, `ADJUDICATION_TLS_CLIENT_CA`. The kernel crate has no TLS of its own, so run a forwarder next to it that accepts on a Unix socket and connects with the client certificate. This stunnel configuration was run end to end on 2026-12-28 with the real kernel client and the real server; the same setup with a certificate from another CA was refused and the kernel stayed on its own default:
+
+```ini
+[gov]
+client = yes
+accept = /run/gov/gov.sock
+connect = gov.example:8443
+cert = /etc/gov/kernel.crt
+key = /etc/gov/kernel.key
+CAfile = /etc/gov/ca.crt
+verifyChain = yes
+checkHost = gov.example
+```
+
+Issuing, rotating and revoking the certificates is yours. TLS replaces neither the tokens nor item 3.
 
 ## 3. Give every operator and every signal source its own credential (T9, T14)
 
@@ -38,6 +57,8 @@ The drift factor of 1.5 is flat down to 1.3 and breaks at 2.0 for 2x regressions
 ## 7. Decide the breaker cap and who acknowledges it
 
 `max_auto_tightenings=3` means automation can take at most about 27% off a limit before a named person must acknowledge. That is also the most it can save on a runaway. A boundary with less than 27% headroom will be hurt by a wrong tightening. Raise the cap only for limits with headroom; name the person who acknowledges holds and how they are paged.
+
+Or let nothing tighten on its own at first: `ADJUDICATION_ADVISORY=1` turns every automatic tightening into a recommendation a named operator approves or rejects, and the answers are the first labelled data on whether the thresholds suit your workload (`docs/ADVISORY_MODE.md`). It only works if someone answers within about a day and reads before approving: on the traces, approving everything cost honest agents 3 to 4 times what automatic mode does.
 
 ## 8. Name the person who handles restore requests, and how often
 

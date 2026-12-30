@@ -17,7 +17,7 @@ import time
 from .audit_log import AuditLog
 from .grant import AuthorizationGrant, _ISSUER_KEY
 from .operators import OperatorRegistry
-from .proposal import AdaptationProposal, AdaptationDirection, ProposalStatus, effective_direction
+from .proposal import AdaptationProposal, AdaptationDirection, effective_direction
 
 
 class AuthorizationResult(Enum):
@@ -41,11 +41,14 @@ class AuthorizationDecision:
 
 
 class AuthorityModel:
-    def __init__(self, operators: Optional[OperatorRegistry] = None, audit: Optional[AuditLog] = None):
+    def __init__(self, operators: Optional[OperatorRegistry] = None, audit: Optional[AuditLog] = None,
+                 advisory: bool = False):
         # With a registry, an operator decision needs a credential that authenticates for that
         # operator_id. Without one, operator_id is only a claim (the original behavior).
         self.operators = operators
         self.audit = audit if audit is not None else AuditLog()
+        # Advisory mode: the system approves nothing on its own, tightenings included (docs/ADVISORY_MODE.md).
+        self.advisory = bool(advisory)
         self.decisions: list = []
         self.grants: dict = {}  # proposal_id -> AuthorizationGrant (operator approvals only)
 
@@ -55,7 +58,7 @@ class AuthorityModel:
         labelled TIGHTEN whose value is larger than its current value needs a human."""
         implied = effective_direction(proposal.current_value, proposal.proposed_value)
         if proposal.direction == AdaptationDirection.TIGHTEN:
-            if implied == AdaptationDirection.TIGHTEN:
+            if implied == AdaptationDirection.TIGHTEN and not self.advisory:
                 return AuthorizationResult.AUTO_APPROVED
             return AuthorizationResult.REQUIRES_HUMAN_REVIEW
         if proposal.direction in (AdaptationDirection.LOOSEN, AdaptationDirection.DISABLE):
@@ -69,6 +72,9 @@ class AuthorityModel:
             AuthorizationResult.REQUIRES_HUMAN_REVIEW: (
                 f"{proposal.direction.value} requires human review"
                 if proposal.direction != AdaptationDirection.TIGHTEN
+                else "advisory mode: a tightening is a recommendation until an operator approves it"
+                if self.advisory and effective_direction(
+                    proposal.current_value, proposal.proposed_value) == AdaptationDirection.TIGHTEN
                 else "declared TIGHTEN but its values loosen: requires human review"),
             AuthorizationResult.REJECTED: "Proposal rejected by authority model",
         }.get(result, "unknown")

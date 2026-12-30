@@ -17,6 +17,9 @@ info:
       `POST /signals/tighten`, `POST /signals/loosen-request`, `GET /boundaries/{id}` and `GET /health`;
       everything else is a 403. See docs/INTEGRATION.md.
     - `ADJUDICATION_AUDIT_LOG=<path>`: write the hash-chained audit log to this file.
+    - `ADJUDICATION_ADVISORY=1`: `POST /signals/tighten` recommends instead of applying (status `recommended`,
+      `recommendation_open` or `muted`); an operator decides through `/proposals/{id}/decide`. See docs/ADVISORY_MODE.md.
+    - `ADJUDICATION_UNIX_SOCKET`, `ADJUDICATION_TLS_CERT` / `_KEY` / `_CLIENT_CA`: transport, see docs/INTEGRATION.md.
 
     Errors are JSON `{"error": "..."}`: 400 invalid input (bad JSON, missing field, non-finite
     or non-positive number, bad decision, wrong state), 401 missing or wrong token, 403

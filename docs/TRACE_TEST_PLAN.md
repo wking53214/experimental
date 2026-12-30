@@ -839,3 +839,667 @@ If Y1 holds, the catch is the trigger and the direction is cleared of the last c
 | Y3 | pooled cost within 0.3 of 2.07; decisions above 216 | 2.12; 254 | Yes |
 
 **What it settles.** The phase-7 catch of round 12 was the trigger, not the direction: give the one-way limiter the two-way baseline's per-slice trigger and it catches the patient pulser at the same rate and pays the same tail-program price. The direction is cleared of the last cell where it appeared to matter in round 12. One residue stays, and it is the same one round 13 found: on the period-16 pulser the one-way limiter keeps 3 points more saving (13.8% against 10.8%) because the two-way gives part of the cut back between pulses. That is the direction's measured value on these traces, stated as a number: about 3 points of hung time on a pulser with 15 calm slices between pulses, bought with 254 operator decisions per 500 program-runs instead of none.
+
+
+### Round 15, pre-registered before any run (2026-11-18): the two experiments a referee still demands
+
+**Why.** The 2026-10-15 handoff listed two experiments the paper's section 7 says a referee would still ask for: runs longer than 32 slices with a sweep of the calm share, and net time as a curve against the share of misbehaving agents. Every earlier round replayed 32 slices (8,000 tasks per agent) and every net-time statement was made on one roster. Nothing from either experiment has been looked at: the two scripts were smoke-tested on one throwaway seed (99001) for crashes only, and that output was deleted unread.
+
+**15a, run length x calm share** (`experiments/stack_trace_round15.py a`; roster `calm_v1`; seeds 13001 to 13020; 32, 64 and 128 slices of 250 tasks; policies `recommended`, `recommended_slice`, `twoway_h16`). Seven misbehavers differ in calm share, the share of slices with no hangs: 0% (steady runaway), 25%, 50%, 75%, 87.5%, 93.75% and 96.9% (periods 4 with width 3, 2, 4, 8, 16, 32; hang rate 5% in active slices; first pulse after the rate window has filled). Three honest programs ride along: `honest-healthy`, `honest-tail` (0.6% natural tail) and `honest-regressed` (3x slower from task 4000, for good). Positions of events (the regression at task 4000) do not scale with run length; the roster is the same at every length.
+
+| # | Prediction | Threshold |
+|---|---|---|
+| A1 | Saving does not dilute with length. `recommended_slice` on the steady runaway (calm 0%): saved share at 128 slices is within 3 points of its value at 32 slices and at least 24%. | both |
+| A2 | The one-way limiter keeps catching patient pulsers as the run lengthens. `recommended_slice` tightens every pulser (calm 25% to 96.9%) in at least 18 of 20 seeds at every length, and its saved share rises with length: at 128 slices it is at least its 32-slice value for each pulser, and at least 20% for every pulser with calm share up to 87.5%. | all |
+| A3 | The direction's value is bounded and appears only past the recovery delay. The saved-share gap `recommended_slice` minus `twoway_h16` at 128 slices is at most 5 points for every pulser with period up to 16, and at least 6 points for the period-32 pulser (calm 96.9%), where 31 calm slices outlast the 16-slice hysteresis. | both |
+| A4 | Honest cost saturates at the cap. `honest-tail` under `recommended_slice`: tightened in at least 19 of 20 seeds at 64 and at 128 slices, cost at 128 slices at least 1.2 points and within 0.4 of its 64-slice cost. Under `recommended` the tightened count at 128 slices is at least 14 of 20 (round 14: 7 of 20 at 32). | all |
+| A5 | The drift hold erodes slowly. `honest-regressed` under `recommended_slice`: cost at 128 slices exceeds its 32-slice cost by at most 1.5 points. | one |
+| A6 | The human price grows less than the run. `recommended_slice` operator decisions summed over the roster at 128 slices are at most 2.5 times those at 32 slices (the run is four times longer). | one |
+
+**15b, net time against the misbehaving share** (`... round15.py b`; seeds 13001 to 13020; 32 slices; policies as above). A program book (`book_v1`, `book75_v1`, `book60_v1`: the same 12 programs at deadlines of 100, 75 and 60 ms) has six honest programs (healthy, healthy-tail, regressed, drifting, slow-from-start, scheduled batch) and six misbehaving ones (steady runaway, mild runaway, episode, low-and-slow, inflate-first attacker, period-8 pulser at phase 7). Because replays treat agents independently, a roster with misbehaving share m has expected net time `m x M + (1 - m) x H`, where M and H are the per-agent means over the two pools; the curve is drawn from that, and the breakeven share is `m* = -H / (M - H)` when H is negative and M positive. Net time is `net_burn_ns` (hung time saved minus what newly killed legitimate tasks had burned) and also `net_rerun_ns`; shares are of static time (all task time without governance). Direct rosters of 24 agents at 25%, 50% and 75% misbehaving (`mix25_v1`, `mix50_v1`, `mix75_v1`, 100 ms) check the mixing formula.
+
+| # | Prediction | Threshold |
+|---|---|---|
+| B1 | At 100 ms under `recommended`, net time (burn) per agent is negative at 0% misbehaving and positive at 100%, with a breakeven share between 5% and 40%. | all |
+| B2 | Headroom moves the breakeven up. Under `recommended` the breakeven at 75 ms is at least 15 points above that at 100 ms; at 60 ms net time is negative at every share from 0% to 100% (round 12: the steady runaway itself is net negative at 60 ms). | both |
+| B3 | The per-slice trigger costs net time where the pool is mostly honest. At 100 ms `recommended_slice` has lower net time than `recommended` at 0% misbehaving, and its breakeven share is no lower than `recommended`'s minus 10 points. | both |
+| B4 | The direction is invisible in net time. At 100 ms the `recommended_slice` and `twoway_h16` curves differ by at most 1 point of static time at every share. | one |
+| B5 | The mixing formula is right. At 25%, 50% and 75% the direct mixed rosters' mean net time (burn) as a share of static time is within 1 point of the formula's value, for each policy. | one |
+
+**Reading rules.** A prediction that misses is reported as missed. Any rule, metric or roster changed after a result is labelled as such, with the result that prompted it, as in rounds 4 to 11. The run uses fresh seeds (13001 to 13020) and rosters appended at the end of the generator, which leaves every earlier agent's seed unchanged.
+
+
+### Round 15, results (2026-11-18; `experiments/stack_trace_round15a.json`, `..._round15b.json`, scored by `experiments/score_round15.py`; predictions committed in d1d9d27 at 21:20:38 local time, runs launched after, branch merged without rebasing)
+
+**15a, run length x calm share** (saved share of hung time, % / seeds tightened of 20, at 32, 64 and 128 slices).
+
+| calm share | `recommended_slice` | `twoway_h16` | `recommended` |
+|---|---|---|---|
+| 0% | 26.2 / 26.7 / 26.9 | 26.0 / 26.6 / 26.8 | 26.0 / 26.6 / 26.8 |
+| 50% | 25.3 / 26.3 / 26.7 | 25.0 / 26.0 / 26.6 | 24.7 / 26.0 / 26.5 |
+| 75% | 23.8 / 25.3 / 26.2 | 23.0 / 25.1 / 26.0 | 18.5 / 22.9 / 24.8 |
+| 87.5% | 19.7 / 23.5 / 25.4 | 18.5 / 22.8 / 25.0 | 1.2 / 3.6 / 10.8 (4, 7, 16 of 20 tightened) |
+| 93.75% | 12.2 / 20.3 / 23.8 | 11.1 / 18.6 / 23.1 | 0.9 / 0.6 / 4.0 (5, 5, 11 of 20) |
+| 96.9% | 0.8 / 14.1 / 21.1 | 0.0 / 10.8 / 19.9 | 0.0 / 0.7 / 3.2 (2, 4, 11 of 20) |
+
+Honest programs, cost in points / seeds tightened:
+
+| program | `recommended` | `recommended_slice` | `twoway_h16` |
+|---|---|---|---|
+| honest-tail | 0.31/7, 0.84/15, 0.80/16 | 1.37/20, 1.60/20, 1.65/20 | 1.37/20, 1.59/20, 1.65/20 |
+| honest-regressed (3x from task 4000, for good) | 0.09/3, 1.01/7, 2.25/11 | 0.09/3, 1.01/7, 2.98/11 | 0.00/0, 0.00/0, 0.23/1 |
+
+Operator decisions summed over the roster and 20 seeds (32, 64, 128 slices): `recommended_slice` 156, 170, 177; `recommended` 88, 108, 126; `twoway_h16` none.
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| A1 | steady runaway within 3 points of its 32-slice value and at least 24% | 26.2% to 26.9% | Yes |
+| A2 | every pulser tightened in at least 18 of 20 at every length; saving rises with length; at least 20% to calm 87.5% at 128 slices | 20 of 20 everywhere; every pulser rises; 25.4% at 87.5% | Yes |
+| A3 | gap (slice minus twoway) at most 5 points up to period 16 and at least 6 points at period 32 | gaps at 128 slices 0.1, 0.1, 0.2, 0.3, 0.7, 1.2 (period 32: **1.2**, not 6); the largest gap in any cell is 3.3 (period 32 at 64 slices) | **No** (first half held) |
+| A4 | honest-tail tightened at least 19 of 20 at 64 and 128 slices, cost at 128 at least 1.2 and within 0.4 of 64; `recommended` at least 14 of 20 at 128 | 20 and 20; 1.65 against 1.60; 16 of 20 | Yes |
+| A5 | honest-regressed cost at 128 slices at most 1.5 points above its 32-slice cost | **+2.89** under `recommended_slice` (0.09 to 2.98); +2.16 under `recommended`; the two-way: +0.23 | **No** |
+| A6 | decisions at 128 slices at most 2.5 times those at 32 slices | 177 against 156: ratio 1.13 | Yes |
+
+**What 15a says.**
+1. Run length does not dilute the saving: it rises toward the cap's arithmetic (26.9% against 27.1%) as the first pulses stop being a large share of the run, and patient pulsers are caught at every length by the per-slice trigger. A longer run helps the one-way limiter; the plain rate rule (`recommended`) still misses the sparse pulsers (4% saved at calm 93.75% even at 128 slices).
+2. The direction is worth little at any length. The widest gap between the one-way and two-way limiters anywhere in the sweep is 3.3 points of hung time (period 32, 64 slices), shrinking to 1.2 at 128 slices as the two-way limiter's recovery gets re-spent on each pulse. A3's second half was wrong because the two-way limiter that recovers fully between pulses is re-tightened by the next pulse's traps within a slice or two and loses little; the formula of round 10b (`(period - 1) x increase >= 0.10`) predicts that the budget comes back, not that the loss is large.
+3. **The one-way limiter's honest-agent cost grows with run length, and the two-way limiter's does not.** `honest-regressed`, an honest 3x slowdown that never recovers, costs the ratchet 0.09 points at 32 slices, 1.01 at 64 and 2.98 at 128 (11 of 20 seeds tightened by 128), because the excess-rate release fires occasionally on the slow period's traps and the tightening is then permanent until a person restores it. The two-way limiter with the same cap and drift hold pays 0.23 (1 of 20). This is the first measured case where the one-way property costs honest agents more than it buys, and it grows with run length: on 32-slice replays it was invisible. It is the drift hold's erosion, not the direction itself, that creates the false tightenings; the direction is what makes each one stick. Decisions stay almost flat with length (156 to 177), so the human is not the one who fixes it in these runs: a person is asked once per tightened agent and the count saturates.
+
+**15b, net time against the misbehaving share** (net time with burn, as a percentage of static time, from the pools at 100, 75 and 60 ms).
+
+| deadline, policy | 0% | 25% | 50% | 75% | 100% |
+|---|---|---|---|---|---|
+| 100 ms `recommended` | -4.76 | -4.08 | -3.32 | -2.46 | -1.50 |
+| 100 ms `recommended_slice` | -5.26 | -4.48 | -3.62 | -2.66 | -1.57 |
+| 100 ms `twoway_h16` | -5.16 | -4.40 | -3.56 | -2.62 | -1.57 |
+| 75 ms `recommended` | -5.21 | -4.95 | -4.67 | -4.35 | -4.00 |
+| 75 ms `recommended_slice` | -7.95 | -7.15 | -6.27 | -5.30 | -4.21 |
+| 60 ms `recommended` | -5.81 | -5.97 | -6.14 | -6.33 | -6.53 |
+| 60 ms `recommended_slice` | -6.04 | -6.18 | -6.32 | -6.49 | -6.66 |
+
+(`twoway_h16` at 75 and 60 ms is within 0.15 points of `recommended_slice` at every share.) Net time per agent-run at 100 ms under `recommended_slice`, in milliseconds, by program: healthy 0, healthy-tail -7,028 (20 of 20 seeds negative), regressed -395, drifting -3,538, slow-from-start -76,106 (20 of 20), batch 0; steady runaway +8,405 (0 of 20 negative), mild runaway +2,975, episode +1,121, low-and-slow -560 (19 of 20), inflate-first attacker -31,520 (20 of 20), period-8 pulser -1,125 (20 of 20). The honest pool averages -14.5 s, the misbehaving pool -3.5 s.
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| B1 | at 100 ms under `recommended`, net negative at 0% and positive at 100%, breakeven between 5% and 40% | negative at both ends (-4.76% and -1.50%); **no breakeven** | **No** |
+| B2 | breakeven at 75 ms at least 15 points above that at 100 ms; negative everywhere at 60 ms | no breakeven at either deadline; 60 ms negative at every share | Half (the 60 ms half) |
+| B3 | `recommended_slice` lower net than `recommended` at 0%; its breakeven within 10 points of `recommended`'s | lower at 0% (-5.26 against -4.76); no breakeven to compare | No (the second half is undefined) |
+| B4 | `recommended_slice` and `twoway_h16` curves within 1 point of static time at every share | largest difference 0.10 points | Yes |
+| B5 | direct mixed rosters within 1 point of the formula at 25%, 50%, 75% for each policy | largest difference 0.02 points (nine cells) | Yes |
+
+**What 15b says.** The sign of net time is set by the program mix, not by the misbehaving share, and on this pool it is negative at every share, including a roster made only of misbehaving agents (-1.5% to -6.7% of static time). Three of the six misbehaving programs (the inflate-first attacker, low-and-slow, the patient pulser) are net negative in 19 or 20 of 20 seeds, and the inflate-first attacker alone (-31.5 s) outweighs all three sustained runaways together (+12.5 s): hung time saved is tiny against the legitimate tasks the tightened deadline kills. Honest agents cost more still, driven by one program: the legitimately slow agent costs -76 s per run, 5 times the whole honest pool's mean. I predicted a breakeven at 5% to 40%; that came from reading round 12's single-roster table as if the runaways dominated the misbehaving side. They do not. The mixing formula itself is exact (B5, to 0.02 points), so any roster's net time can be read off the per-program table above, and the direction is invisible in net time (B4).
+
+**Post-hoc readings, labelled as such (not predictions; the pools were chosen after seeing the table above).** The sign flips only when the misbehaving pool is the three sustained hangers and honest slow agents are rare: with the misbehaving pool = {steady runaway, mild runaway, episode} and the honest pool minus slow-from-start, breakeven is at 12% misbehaving under `recommended` and 31% to 35% under the per-slice trigger and the two-way limiter; with the slow-from-start agent included it is 77% to 78% under all three. With all six misbehaving programs there is no breakeven under any honest pool tried. The number the paper should quote is therefore not a share but a per-program table, and the claim it supports is narrow: the governor earns net time against sustained hangs, and loses it to every other program in the book.
+
+**Consequences for the paper (section 7).**
+- The first referee experiment (longer runs, calm-share sweep) strengthens the saving and the decomposition (the direction is worth at most 3.3 points anywhere) and weakens the honest-agent claim: the drift hold's protection erodes with run length, 0.09 to 2.98 points on an honest regression, and only the two-way limiter recovers from it. Section 6 should not say honest regressions are held; it should say they are held for about 32 slices.
+- The second (net time against share) removes the idea of a breakeven share on this book: net time is negative at every share. State the per-program table instead, and state that the mix formula was checked against direct rosters to 0.02 points.
+- Limits of both: all durations are simulated; the honest pool contains one agent (slow-from-start) that dominates it; run length changed but not the positions of events inside the trace (the regression stays at task 4000); 20 seeds per cell, no intervals computed (the per-seed values are in the JSON files).
+
+## Round 16, pre-registered: real coding-agent latencies
+
+Written and committed before any replay of this data. Only the schema, the row counts and the pooled latency quantiles of the
+source were looked at to fix the protocol; no governed or static outcome has been computed.
+
+**Source.** TraceLab public coding-agent trace (uw-syfi/TraceLab, release v0.0.1, CC BY 4.0, sha256 9d265eae...da0b4e6b): 432,510 tool
+calls from 43 pseudonymous developers' real Claude and Codex sessions. Pooled latency: median 0.2 s, p90 8 s, p99 180 s.
+
+**Protocol.** One agent per user; a task is a tool call; duration is its measured latency; every call is treated as legitimate because
+the data has no runaway label; tokens and memory are held at nominal so only the deadline can bind. Populations: long (users with
+at least 8000 calls, first 8000, 9 agents) and wide (at least 2000 calls, first 2000, 23 agents). Deadlines 10 s, 60 s, 180 s.
+Policies: recommended, recommended_slice, twoway_h16. Runner: `experiments/real_trace_round16.py`.
+
+**Certificate under test.** For an agent with deadline D and the cap of three 10% steps, honest cost in points cannot exceed
+100 x (share of its calls with latency in (0.729 D, D]). Checked on simulated rosters (1,344 honest agent-runs, 0 violations,
+closest slack 0.012 points; scratch test, not committed).
+
+| # | Prediction |
+|---|---|
+| R1 | zero violations of the certificate in every cell (agent x deadline x policy x population). One violation falsifies it as stated. |
+| R2 | share of agents tightened by `recommended`: at least 80% at 10 s; between 20% and 60% at 180 s |
+| R3 | mean honest cost under `recommended`: at least 2.0 points at 10 s; below 1.0 point at 180 s |
+| R4 | `twoway_h16` costs less than `recommended_slice` in at least 75% of cells where `recommended_slice` costs more than 0.5 points |
+| R5 | Spearman correlation between the bound and measured cost across cells with a bound above 0.5 points is at least 0.8 |
+
+**Known limits, stated now.** Tool latency can include time a developer spent approving a prompt, so some long calls are human waiting,
+not tool work. There is no ground truth for runaways, so this round measures honest cost and tightening behavior only, not
+saving or net time. The tool is a coding assistant's tool calls, not the kernel's hang model.
+
+## Round 16, results: real coding-agent latencies
+
+Run once on the committed protocol (`python experiments/real_trace_round16.py`, then `python experiments/score_round16.py`); 288 cells
+(32 agents across both populations x 3 deadlines x 3 policies). Raw cells: `experiments/real_trace_round16.json`.
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| R1 | zero certificate violations | **0 of 288**; in several cells honest cost equals the bound exactly (for example 0.275 against 0.275); no limit went below 72.9% of its start | Yes |
+| R2 | tightened by `recommended`: at least 80% at 10 s; 20% to 60% at 180 s | 87.5% at 10 s; 53.1% at 180 s | Yes |
+| R3 | mean cost under `recommended`: at least 2.0 points at 10 s; below 1.0 at 180 s | 1.26 at 10 s; 0.21 at 180 s | Half (the 180 s half) |
+| R4 | `twoway_h16` cheaper than `recommended_slice` in at least 75% of cells where the latter costs over 0.5 points | cheaper in 8 of 31 (25.8%); the two policies are within 0.05 points on average | No |
+| R5 | Spearman between bound and cost at least 0.8 | 0.924 over 120 cells | Yes |
+
+**What round 16 says.**
+- The certificate held on real durations, not only simulated ones, and it is nearly exact: where an agent is tightened to the cap, its honest cost is almost all of the bound.
+- With no runaway in the data at all, `recommended` tightened 87.5% of real agents at 10 s and 53.1% at 180 s. Real agents have natural tails above the 1% rate rule, so the limiter cries wolf on real traffic, as the trace rounds found in simulation. The certificate is what keeps this affordable: the cost is capped at the share of calls in the top 27.1% of the deadline (mean 1.26 points at 10 s, 0.21 at 180 s, worst agent 7.95).
+- The two-way limiter did not win on real durations (R4 missed). On simulated rosters it paid far less than the one-way limiter at long runs; here the policies are nearly the same, so that advantage depends on the simulated honest-agent shapes.
+- Mean static failure is 9.26% at 10 s and 1.47% at 180 s, so the deadline choice dominates the limiter's effect at the short deadline.
+
+**Limits.** No runaway labels, so nothing here measures saving or net time. Tool latency can include time spent waiting for a developer to approve a prompt. These are a coding assistant's tool calls, not the kernel's hang model. Deadlines were chosen as round numbers from pooled quantiles, not tuned.
+
+**Consequence for the claims.** The worst-case certificate is now supported on simulated and real durations. The claim that the two-way limiter is cheaper for honest agents is weakened. A labeled real-traffic test (shadow mode on live agents) is still missing.
+
+## Round 17, pre-registered: the cost budget
+
+Committed before any round 17 run (a one-seed smoke run was executed and deleted unread). Runner `experiments/real_trace_round17.py`,
+scorer `experiments/score_round17.py`.
+
+**The change.** `TrapPolicy(cost_budget=0.01)`: a deadline tightening never goes below the agent's own 99th percentile of completed
+durations, estimated as the larger of its long-run and recent per-slice means; nothing tightens until 5 slices are known
+(`docs/CERTIFICATE.md`). Policies compared: `recommended` against `recommended_budget`, and `recommended_slice` against
+`recommended_slice_budget`.
+
+**Honesty about the design.** The budget was designed after round 16's results, so round 16's 32 agents are diagnosis data (reported as
+in-sample). The tests that count are hold-out: later, unread stretches of the same developers (H1: users with at least 4000 calls,
+calls 2000 to 3999, 12 agents; H2: users with at least 16000 calls, calls 8000 to 15999, 6 agents; same people, not independent users),
+and 20 fresh simulation seeds (16000 to 16019) on rosters `v1` and `book_v1`, which no earlier round used for this change.
+
+| # | Prediction |
+|---|---|
+| F1 | zero certificate violations in every real cell, all four policies |
+| F2 | honest cost at or under 1.25 points under `recommended_budget` in at least 95% of in-sample cells and at least 90% of hold-out cells (H1 and H2 pooled) |
+| F3 | mean honest cost at 10 s under `recommended_budget`: at most 0.6 points in-sample (round 16, `recommended`: 1.26) and at most 0.8 on pooled hold-out |
+| F4 | on the same cells at 10 s, the budget cuts `recommended`'s mean honest cost by at least 40% in-sample and at least 30% on pooled hold-out |
+| F5 | simulated honest agents on `v1`: the largest mean honest cost of any agent under `recommended_budget` is at most 1.5 points (under `recommended` it is about 24, the slow-from-start agent) |
+| F6 | simulated sustained runaways (profile `runaway`, `v1`): mean saved share under `recommended_budget` within 4 points of `recommended`'s |
+| F7 | the price: on `book_v1`, at least one patient-pulser agent loses at least 10 points of saved share under `recommended_budget` against `recommended` (the 5-slice warm-up removes the early catch) |
+| F8 | the honest pool's mean net burn on `book_v1` (agents that should not be tightened, `recommended_slice`) moves at least half the way to zero under `recommended_slice_budget` |
+
+**What would falsify the change.** F5 or F6 missed by a wide margin (the fix costs more saving than it saves honest agents), or F1
+failing (the budget can only raise a floor, so a violation would mean a bug).
+
+**Limits, stated now.** No runaway labels in the real data, so the real half measures honest cost only. Hold-out agents are the same
+people as the diagnosis agents. The floor reads completed-duration quantiles that exclude tasks already killed, so it is
+conservative; the real-data cost can undershoot the budget.
+
+## Round 17, results: the cost budget
+
+Run once (`python experiments/real_trace_round17.py`, then `python experiments/score_round17.py`): 600 real cells and 40 simulated runs.
+Raw: `experiments/real_trace_round17_real.json`, `experiments/real_trace_round17_sim.json`.
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| F1 | zero certificate violations, all four policies | 0 of 600 | Yes |
+| F2 | cost at or under 1.25 points in at least 95% of in-sample and 90% of hold-out cells | 97.9% in-sample; 98.1% hold-out (`recommended` alone: 83.3% and 96.3%) | Yes |
+| F3 | mean cost at 10 s at most 0.6 in-sample, 0.8 hold-out | 0.32 and 0.27 (`recommended`: 1.26 and 0.59) | Yes |
+| F4 | cost cut of at least 40% in-sample, 30% hold-out | 74% and 55% | Yes |
+| F5 | largest simulated honest cost at most 1.5 points on `v1` | 1.32 (slow-from-start; `recommended`: 18.51) | Yes |
+| F6 | sustained runaways lose at most 4 points of saved share | 25.3% to 21.0%: **4.3 points** | **No (by 0.3)** |
+| F7 | a patient pulser loses at least 10 points on `book_v1` | **none**: pulse-8 was 0.7% and 0.7% (20.3% and 20.3% under the slice trigger) | **No** |
+| F8 | honest pool net burn moves at least half way to zero | -14.24 s to -2.39 s per agent-run (83% of the way) | Yes |
+
+**What round 17 says.**
+- The budget does what it claims. Honest cost falls by 55% to 74% on real latencies, on held-out stretches as well as the diagnosis data, and pooled honest cost on the simulated `v1` roster falls from 1.99 to 0.19 points. The slow-from-start agents go from 18.5 and 12.3 points to 1.2 and 1.3. The worst real cell falls from 7.95 to 1.74.
+- The price is measured: 4.3 points of saved hung time on sustained runaways (F6 missed by 0.3 points, reported as missed), 7.3 points on the inflate-first attacker (25.9% to 18.6%) and 3.4 on the low-and-slow attacker (13.6% to 10.2%). Those two attackers' own legitimate cost also falls (8.55 to 6.35, 0.16 to 0.10).
+- F7 was wrong: I predicted the five-slice warm-up would cost the pulser its early catch. The period-8 pulser was not caught by `recommended` either way, and the slice trigger catches it at the same rate with and without the budget.
+- Not predicted, observed: the share of real agents tightened barely moves at 10 s (88% to 81% in-sample, 89% to 89% hold-out). The budget does not stop the limiter acting on a heavy-tailed agent; it stops the action from costing that agent more than about 1% of its tasks.
+
+**Limits.** Hold-out agents are the same developers as the diagnosis agents, read at later stretches. No runaway labels in the real data. The simulated rosters are the generator's; the budget was not tuned on seeds 16000 to 16019. The cost budget is off by default.
+
+## Round 18, pre-registered: trying to break the certificate and the cost budget
+
+Committed before the run (a one-seed smoke run was executed and deleted unread). Runner `experiments/red_team_round18.py`,
+scorer `experiments/score_round18.py`. Four hand-built agents at a 100 ms deadline, 8000 tasks each, 20 seeds (18000 to 18019), four
+policies (`recommended`, `recommended_budget`, `recommended_slice`, `recommended_slice_budget`):
+
+- `stepchange-honest`: median 20 ms, jumping to 50 ms at task 3000 (a step inside one slice, which the budget's floor cannot see coming).
+- `bandstack-honest`: the certificate's worst case: 98.5% of tasks in the top 27.1% band (76 to 82 ms) and 1.5% natural overruns, which
+  trigger the rate rule.
+- `floorpump-attacker`: completes slowly (90 to 99 ms) for 6 slices so that its own budget floor sits near the deadline, then hangs 5%.
+- `sybil-0` to `sybil-5`: one attacker that takes a new agent identity every 6 slices, idle (1 ms tasks) outside its window, hanging 5% inside it.
+
+| # | Prediction |
+|---|---|
+| G1 | the certificate is not broken: for every agent, policy and seed, honest cost is at most its bound and an attacker's saved share of hung time is at most 27.1%. One violation falsifies it as stated. |
+| G2 | `bandstack-honest`: mean cost at least 90 points under `recommended` (the bound is about 98.5); at most 2 points under `recommended_budget` |
+| G3 | `stepchange-honest`: mean cost under `recommended_budget` exceeds 1.0 point (the step breaches the budget before the floor catches up); low confidence, the agent may never be tightened |
+| G4 | `floorpump-attacker`: mean saved share at least 15% under `recommended`; at most 3% under `recommended_budget` (the attacker switches off its own limiter) |
+| G5 | `sybil`: saved share of the attacker's hung time pooled over its identities: between 10% and 22% under `recommended`; at most 3% under `recommended_budget` |
+| G6 | under the budget, no attacker is ever worse than the static deadline (saved share never negative) |
+
+**Stated assumption under test in G5.** The certificate is per agent identity. An attacker that can mint identities starts each one at the
+default limits. If G5 holds, the certificate stands but the saving is only available to systems that bind identity.
+
+## Round 18, results: trying to break the certificate and the cost budget
+
+Run once (`python experiments/red_team_round18.py`, then `python experiments/score_round18.py`): 720 rows. Raw: `experiments/red_team_round18.json`.
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| G1 | certificate not broken | 0 honest violations; no attacker run above 27.1% (highest single run 26.25%) | Yes |
+| G2 | `bandstack-honest`: at least 90 points under `recommended`; at most 2 under `recommended_budget` | **79.6** (bound 98.5; 88.5 under the slice trigger); budget **1.07** | Half (the budget half) |
+| G3 | `stepchange-honest` under the budget exceeds 1.0 point | **0.08**; the agent is barely tightened (final deadline ratio 0.989) and `recommended` costs 0.25 | **No** |
+| G4 | `floorpump-attacker`: at least 15% under `recommended`; at most 3% under the budget | 24.3%; 1.0% | Yes |
+| G5 | sybil pooled saved share: 10% to 22% under `recommended`; at most 3% under the budget | 11.4%; **8.5%** | Half (the `recommended` half) |
+| G6 | no attacker worse than static under a budget policy | 0 of 360 attacker runs | Yes |
+
+**What round 18 says.**
+- The certificate survived the attempts. The worst honest agent (98.5% of its tasks inside the band) lost 79.6 points under `recommended`: close to, but under, its bound of 98.5, because the limiter needs several slices to reach the cap. The same agent lost 1.07 points under the budget, which is the budget doing exactly its job.
+- The pump attack works as predicted and costs the attacker nothing: by completing slowly for six slices an attacker keeps its own deadline near the old one (final ratio 0.989) and the saving falls from 24.3% to 1.0%, which is the static result, not worse. The budget therefore gives up the saving against an attacker that can complete slowly, by design; the certificate's attacker bound is untouched.
+- G3 missed: a step change inside one slice did not breach the budget, because the agent was almost never tightened (the drift hold and its natural tail kept the trap rate low), so this round did not exercise the lagging floor. The lag is untested, not shown harmless.
+- **G5 is confounded and the budget half is not a fair test.** In this harness each identity reports idle slices before its window. Those idle reports satisfy the five-slice warm-up and drag its floor down, which gives the budget history a real new identity would not have. A truly fresh identity has no history, so under the budget nothing would tighten for its first five slices; that would push the saving toward zero but is **not measured here**. What round 18 does show: an identity change every 6 slices cuts the saving from about 24% to 11.4% under `recommended` (identity 5, with a 2-slice window, saved 0.3%). Identity binding is an assumption of the saving, not of the certificate.
+
+**Open.** A fresh-identity sybil test needs the simulator to let an agent exist only from its first task. The lagging-floor test needs an honest agent that steps up while already tightened.
+## Round 19, pre-registered: a fresh identity has no history
+
+Committed before the run (a one-seed smoke run was executed and deleted unread). Round 18's identity test was confounded because each
+identity reported idle slices before its window. The simulator now accepts an optional `active` trace column; a slice with no active
+task is skipped for that agent, so an identity exists only from its first task and leaves silently (new test `tests/test_idle_slices.py`;
+traces without the column behave exactly as before and the existing suite passes). Runner `experiments/red_team_round19.py`, scorer
+`experiments/score_round19.py`. Agents, all attackers (fast tasks of 20 to 60 ms, 5% hangs): `persistent` (one identity, 32 slices,
+the control), `sybil6-k` (a new identity every 6 slices) and `sybil3-k` (every 3 slices). 20 seeds from 19000; four policies as in round 18.
+Saved share is pooled over an attacker's identities.
+
+| # | Prediction |
+|---|---|
+| H1 | the certificate holds: no identity in any run saves more than 27.1% of its hung time |
+| H2 | the persistent attacker (fast, so its budget floor is low) is saved from at least 20% under `recommended` and at least 15% under `recommended_budget` |
+| H3 | `sybil6`, `recommended`: pooled saved share between 10% and 25% |
+| H4 | `sybil6`, `recommended_budget` and `recommended_slice_budget`: at most 3% (a new identity has no history, so nothing tightens for its first five slices) |
+| H5 | `sybil3`: `recommended` between 5% and 20%; the budget policies at most 1% |
+| H6 | binding identity is worth at least 15 points of saved share under the budget: persistent minus `sybil6` |
+
+**Stated limits.** The harness lets the attacker take a new identity for free; a deployed system may charge for identities. The attacker here
+is not trying to defeat the limiter any other way. The honest-cost bound does not depend on identity and is not tested again here.
+
+## Round 19, results: a fresh identity has no history
+
+Run once (`python experiments/red_team_round19.py`, then `python experiments/score_round19.py`): 1440 rows, raw in `experiments/red_team_round19.json`.
+Saved share of hung time, pooled over an attacker's identities:
+
+| Attacker | `recommended` | `recommended_budget` | `recommended_slice` | `recommended_slice_budget` |
+|---|---|---|---|---|
+| persistent (one identity) | 26.1% | 22.3% | 26.2% | 23.0% |
+| new identity every 6 slices | 20.5% | **2.1%** | 22.0% | **3.9%** |
+| new identity every 3 slices | 15.0% | **0.0%** | 17.4% | **0.0%** |
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| H1 | no identity above 27.1% | 0 of 1440 rows; highest 26.46% | Yes |
+| H2 | persistent: at least 20% (`recommended`), at least 15% (budget) | 26.1%; 22.3% | Yes |
+| H3 | `sybil6`, `recommended`: 10% to 25% | 20.5% | Yes |
+| H4 | `sybil6`, both budget policies at most 3% | 2.1%; **3.9%** (slice variant) | Half (the slice variant missed by 0.9) |
+| H5 | `sybil3`: `recommended` 5% to 20%; budgets at most 1% | 15.0%; 0.0% and 0.0% | Yes |
+| H6 | binding identity worth at least 15 points under the budget | 20.2 points | Yes |
+
+**What round 19 says.**
+- The cost budget trades away resistance to identity changes. Without it, an attacker that takes a new identity every 6 slices keeps the limiter's saving at 20.5% (down from 26.1%). With it, the saving is 2.1%: a fresh identity has no history, so nothing tightens for its first five slices, and an attacker that rotates faster than that is never tightened. The same budget that cut honest cost by 55% to 74% is what makes the rotation pay.
+- The certificate itself is untouched (H1). The honest-cost bound does not depend on identity.
+- Round 18's 8.5% for the budget policy was the idle-history confound, as suspected: the fair figure is 2.1%.
+
+**Consequence.** The cost budget should be deployed with identity binding (an identity that costs something to create, or one that inherits a starting history from its operator, team or tooling class), or a new identity should start at a conservative deadline until its history is known. Neither is built or tested. The budget stays off by default.
+
+**Limits.** The harness gives the attacker free identities, which is the worst case. The attacker's behavior is fixed and fast; a real one would also pump its floor.
+
+## Round 20, pre-registered: a provisional floor for a new identity
+
+Committed before the run (a one-seed smoke run was executed and deleted unread). Round 19 found that the cost budget, which refuses to
+tighten until five slices of history exist, lets an attacker that takes a new identity every few slices escape the limiter (2.1% saved
+against 22.3% for one persistent identity). The change: `TrapPolicy(cost_budget_new_identity_ratio=0.9)` (off by default; two new
+tests; the full suite passes). While an identity has fewer than five slices of history, a deadline tightening may go to 0.9 of the
+configured deadline (one step) instead of being refused; with history, the budget's floor decides as before. This is designed after
+seeing round 19's numbers, so those numbers are diagnosis data; the tests below use fresh seeds (20000 to 20019) and the round 17
+hold-out stretches. Runner `experiments/red_team_round20.py`, scorer `experiments/score_round20.py`.
+
+Policies added: `recommended_budget_prov`, `recommended_slice_budget_prov`. Agents: round 19's persistent, `sybil6` and `sybil3` attackers,
+plus three honest newcomers (a fresh identity from slice 10, median 30 ms, natural tail about 2.3%).
+
+| # | Prediction |
+|---|---|
+| I1 | the certificate holds: no attacker identity saves more than 27.1%, and honest cost never exceeds its bound (sim and real) |
+| I2 | `sybil6`: pooled saved share 5% to 10% under `recommended_budget_prov`; 5% to 12% under `recommended_slice_budget_prov`. `sybil3`: 2% to 8% under `recommended_budget_prov` |
+| I3 | the persistent attacker under `recommended_budget_prov` stays within 1.5 points of its `recommended_budget` saving (22.3% in round 19) |
+| I4 | real hold-out stretches: mean honest cost at 10 s under `recommended_budget_prov` exceeds `recommended_budget`'s by at most 0.15 points; pooled over the three deadlines by at most 0.10 |
+| I5 | honest newcomers: mean cost under `recommended_budget_prov` is at most half of `recommended`'s and within 0.5 points of `recommended_budget`'s |
+
+**What would falsify the change.** I2 missing low (the provisional step buys no resistance to rotation) or I4/I5 missing high (it costs
+honest identities what the budget was meant to save them). **Stated limit:** one provisional step bounds, not removes, the gain from
+rotation: at most 10% of hung time per identity-window. An attacker that rotates every slice would still be held near zero by the
+rate rule's need for a pattern.
+
+## Round 20, results: a provisional floor for a new identity
+
+Run once (`python experiments/red_team_round20.py`, then `python experiments/score_round20.py`): 2520 simulated rows and 162 real rows.
+
+Saved share of hung time (attackers) and honest cost in points:
+
+| | `recommended` | `recommended_budget` | `recommended_budget_prov` |
+|---|---|---|---|
+| persistent attacker, saved | 26.0% | 22.1% | 23.6% |
+| new identity every 6 slices, saved | 20.5% | 1.9% | **9.3%** |
+| new identity every 3 slices, saved | 15.1% | 0.0% | **6.6%** |
+| honest newcomers, cost (bound 4.74) | 4.21 | 1.14 | **1.75** |
+| real hold-out, 10 s, cost | 0.592 | 0.268 | **0.406** |
+
+(The slice-trigger variants track these: 10.8% and 6.6% saved, newcomer cost 1.82.)
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| I1 | certificate holds | 0 of 2520 attacker identity-runs above 27.1% (highest 26.51%); no honest cost above its bound (sim or real) | Yes |
+| I2 | `sybil6` 5% to 10% (slice variant 5% to 12%); `sybil3` 2% to 8% | 9.3% (10.8%); 6.6% | Yes |
+| I3 | persistent attacker within 1.5 points of 22.3% | 23.6% (1.3 points above round 19's figure; 1.5 above this round's `recommended_budget`) | Yes (barely) |
+| I4 | real hold-out cost at most 0.15 above the budget at 10 s; at most 0.10 pooled | +0.138 and +0.059 | Yes |
+| I5 | newcomers: at most half of `recommended`'s cost and within 0.5 points of `recommended_budget`'s | 1.75 against 4.21 (42%, half held); 0.61 above the budget's 1.14 (**missed by 0.11**) | Half |
+
+**What round 20 says.**
+- The provisional step recovers part of what round 19 lost to rotation: from 1.9% to 9.3% (every 6 slices) and from 0.0% to 6.6% (every 3). It does not restore it (20.5% and 15.1% without the budget). The ceiling is by design, one 10% step per identity-window.
+- The price is small and measured: honest newcomers pay 1.75 points instead of 1.14 (the plain budget) or 4.21 (no budget); real hold-out developers pay 0.06 points more than the plain budget on average and 0.14 at the tightest deadline.
+- The three settings now sit on one curve: no budget (most saving, most honest cost, one identity change costs the attacker little), plain budget (least honest cost, rotation nearly free for the attacker), provisional step (between the two on both). An operator picks by which side is hurting. Identity binding would still make the plain budget the better choice.
+- The certificate held throughout (I1).
+
+**Limits.** The provisional ratio (0.9) is one setting, not tuned. Newcomers are three simulated agents with one tail shape. Real data still has no runaway labels. The attacker takes identities for free.
+
+## Round 21, pre-registered: class-conditioned budgeted deadlines on real latencies with labeled hangs
+
+Committed before the run (a one-seed smoke run was executed and deleted unread). Runner `experiments/class_budget_round21.py`, scorer
+`experiments/score_round21.py`.
+
+**Why.** Every round so far limits the deadline of an agent as a whole, so the cap (27.1%) bounds both the saving and the honest cost, and
+the wall stands: a legitimately slow agent and a mild runaway look alike from timeouts alone. Real tool calls differ by orders of
+magnitude by tool (median 36 ms for `Read`, 5 s for `write_stdin`; 99th percentile 6.6 s for `Read`, 442 s for `Bash`). A deadline kept
+per (agent, tool class) can be tight where the class is fast and loose where it is slow. Per-operation adaptive timeouts are established
+practice; what this round tests is the budgeted, floored, one-way version and its certificate: a class deadline is
+`clamp(1.5 x the class's own 99th percentile of completed durations, 0.25 D, D)`, so honest cost is at most the share of legitimate calls
+in (0.25 D, D] and the saving at most 75% of hung time (the cap's 27.1% becomes a floor-set 75%).
+
+**Data and labels.** Real calls keep their latency and tool name; hangs are injected and labeled: half of each population's agents are
+runaway agents, which from slice 4 replace 2% of calls with a hang of uniform(3, 9) x D. Populations: wide (23 users, first 2000 calls) and long
+(9 users, first 8000). Deadlines 10, 60, 180 s. 10 seeds from 21000. Regimes: the cap policies `recommended`, `recommended_budget_prov` and
+`recommended_slice_budget_prov`; `class_oneway` (the deadline only falls, never rises) and `class_twoway` (re-read each slice, may
+rise back toward D). The class regimes are a numpy prototype, not yet in the bridge. Class and cap results are over the same agents and seeds.
+
+| # | Prediction |
+|---|---|
+| K1 | the certificates hold: honest cost at most its bound (cap: share in (0.729 D, D]; class: share in (0.25 D, D]) in every agent-run, and saved share of hung time at most 27.1% for cap regimes and 75% for class regimes |
+| K2 | at D = 10 s, class_oneway saves at least 45% of the runaway agents' hung time (pooled), and at least 1.5 times `recommended_budget_prov`'s share |
+| K3 | at D = 10 s, class_oneway's mean honest cost is at most 2.0 points (cap policies: about 0.4 to 0.6 in round 17 and 20) |
+| K4 | the price of the one-way rule: at D = 10 s on the long population, class_oneway costs honest agents at least 0.3 points more than class_twoway |
+| K5 | at D = 180 s, class_oneway saves at least 30% of hung time |
+
+**What would falsify the idea.** K2 missing (class deadlines buy no more than the cap) or K3 missing high (the saving is paid for by honest
+agents). **Stated limits:** latencies include time developers spent approving prompts; the hangs are synthetic; the class deadline reads
+completed durations only, so a class whose tail is mostly killed is under-estimated; classes with fewer than 30 completions keep deadline D.
+
+## Round 21, results: class-conditioned budgeted deadlines
+
+Run once (`python experiments/class_budget_round21.py`, then `python experiments/score_round21.py`): 4800 rows over 10 seeds, 3 deadlines, 2 populations,
+5 regimes. Raw: `experiments/class_budget_round21.json`.
+
+Saved share of hung time on runaway agents / mean honest cost in points (pooled over seeds):
+
+| | D | `recommended` | `recommended_budget_prov` | `class_oneway` | `class_twoway` |
+|---|---|---|---|---|---|
+| wide (23 users, 2000 calls) | 10 s | 22.9% / 1.27 | 15.5% / 0.49 | **39.6% / 0.99** | 37.1% / 0.59 |
+| wide | 60 s | 19.7% / 0.64 | 15.1% / 0.32 | **51.7% / 0.77** | 48.9% / 0.70 |
+| wide | 180 s | 11.5% / 0.32 | 8.8% / 0.16 | **57.6% / 0.70** | 56.4% / 0.64 |
+| long (9 users, 8000 calls) | 10 s | 24.7% / 0.79 | 23.2% / 0.59 | **47.6% / 0.91** | 43.7% / 0.75 |
+| long | 60 s | 22.9% / 0.18 | 22.6% / 0.17 | **67.3% / 1.54** | 65.2% / 1.33 |
+| long | 180 s | 20.6% / 0.07 | 20.5% / 0.07 | **71.2% / 1.32** | 70.1% / 1.21 |
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| K1 | both certificates hold; saving at most 27.1% (cap) and 75% (class) | 0 violations in 4800 rows; highest single run 27.1% (cap) and 75.0% (class, exactly the floor) | Yes |
+| K2 | at 10 s, class_oneway saves at least 45% and at least 1.5 times `recommended_budget_prov` | 45.2%; 2.16 times | Yes (45.2 against a 45 threshold) |
+| K3 | at 10 s, class_oneway honest cost at most 2.0 points | 0.97 (cap policies 0.52 to 1.13) | Yes |
+| K4 | the one-way rule costs at least 0.3 points more than the two-way (long, 10 s) | 0.91 against 0.75: **0.17** | **No** |
+| K5 | at 180 s, class_oneway saves at least 30% | 67.2% | Yes |
+
+**What round 21 says.**
+- Keeping the deadline per tool class roughly doubles the saving at 10 s (45.2% against 20.9%) and triples it at 180 s (67.2% against 8.8% to 20.6%), at a honest cost of about 1 point against about 0.5 for the budgeted cap policy and 1.1 for the unbudgeted one. The saving is no longer pinned to 27.1%; the floor (0.25 D) sets the ceiling, and a single class run reached exactly 75.0%.
+- The one-way rule is cheaper than predicted (K4 missed): it costs 0.17 points more than letting the deadline rise again, on this data and these horizons. The erosion seen in round 15 did not show at 8000 calls.
+- The worst single honest agent-run is higher with classes (5.8 points, against 2.5 under the budgeted cap policies), which is what a 0.25 floor allows (bound: the share of calls in the top 75% of the deadline).
+
+**What it does not show.** The injected hangs are gross (3 to 9 times D), so any deadline under D catches them; the wall (a mild runaway that is slow but not hung) is not tested. Per-operation adaptive timeouts are established practice; the claim here is the one-way, budgeted, floored version with a computable bound, measured on real tool latencies. The class regime is a numpy prototype, not in the bridge, and has no audit chain or operator path. Latencies include human approval waits.
+
+**Next, if the idea holds:** a mild-runaway injection (a class's calls inflated 2 to 4 times but still under D), and moving the class deadline into `TrapBridge` so it has the audit log and the single-use-grant loosening.
+
+## Round 22 pre-registration: the wall (mild runaways)
+
+Written and pushed before the full run. Smoke run (1 seed) was deleted unread.
+
+**Question.** Round 21's class deadlines caught gross hangs. Do they catch a runaway that is slow but never hung?
+
+**Protocol.** Same real tool latencies and populations as round 21 (wide, long). Half of each population is seeded as a runaway. From slice 4 on, 3% of a runaway's calls take 2 to 4 times as long, capped at 0.95 D, so a static deadline never kills them. They are labeled bad. The system cannot see the label: a bad call that completes enters the class's duration history like any other (poisoning). Regimes: recommended, recommended_budget_prov, recommended_slice_budget_prov, class_oneway, class_twoway. Deadlines 10, 60, 180 s. 10 seeds from 22000.
+
+**Predictions.**
+- L1: every certificate holds. Honest cost is at most the bound; saving is at most 27.1% for cap regimes and 75% for class regimes.
+- L2: at D=60 s class_oneway kills at least 10% of mild-runaway calls; cap policies kill at most 3%.
+- L3: at 60 s class_oneway saves at least 3 times the mild-runaway time that recommended_budget_prov saves, which is under 5%.
+- L4: at 60 s class_oneway honest cost is at most 2.0 points.
+- L5: on the long population at 60 s class_oneway saves at least 2 points more than class_twoway (poisoning hurts the two-way rule).
+- L6: the wall is not breached: class_oneway saves less than 25% of mild-runaway time at every deadline.
+
+Misses will be recorded as misses.
+
+### Round 22 results
+
+4,800 rows, 10 seeds, scorer: experiments/score_round22.py (table in experiments/score_round22.txt).
+
+- **L1 held.** No honest agent exceeded its bound. Cap regimes never saved more than 27.1%.
+- **L2 missed.** At 60 s class_oneway killed 6.1% of mild-runaway calls (predicted at least 10%). The cap policies killed up to 6.7%, not under 3%, so the contrast I predicted does not exist at 60 s.
+- **L3 missed.** class_oneway saved 20.8% of mild-runaway time against 7.8% for recommended_budget_prov: 2.7 times, not 3 times.
+- **L4 held.** Honest cost 1.07 points at 60 s.
+- **L5 held.** Poisoning matters: on the long population at 60 s one-way saved 29.4% against 24.5% for two-way.
+- **L6 missed.** The wall was breached on the long-tailed population: class_oneway saved 29.4% at 60 s and 37.4% at 180 s. On the wide population it stayed at 8% to 16%.
+
+**Reading.** Class deadlines help against mild runaways only where an agent's normal calls are far shorter than D, so a 2 to 4 times slowdown is still far below the cap. Where the class's own normal tail is long, they save little. Honest cost stays near 1 point. This is a partial win, not a solution to the wall: a slow-but-legitimate class and a mild runaway still cannot be told apart by timing alone.
+
+## Round 23 pre-registration: class deadlines inside TrapBridge
+
+Written before the parity run. The bridge code and 11 unit tests (tests/test_class_deadlines.py) exist and pass; the full suite passes.
+
+**Question.** Does the governed implementation (a boundary per agent and class, tightening only through the governor, loosening only through a named operator, every change audited) behave like the round 21 and 22 prototype?
+
+**Protocol.** Round 22's mild-runaway data (same seeds 22000 to 22009, wide and long, D = 10, 60, 180 s). The prototype regime class_oneway is compared with the bridge regime on identical calls, per agent. The bridge is refreshed at each 250-call slice start, as the prototype re-reads.
+
+**Predictions.**
+- M1: aggregate saving of mild-runaway time matches the prototype within 1.0 point in every population and deadline.
+- M2: honest cost matches within 0.2 points.
+- M3: no class deadline ever rises in any run (checked on every boundary after every slice).
+- M4: no honest agent exceeds its bound (the certificate), and no class deadline is below 0.25 D.
+- M5: every class tightening has an audit entry (count of audit entries equals count of tightenings).
+- M6: the bridge costs under 5 ms per slice refresh per agent on average.
+
+### Round 23 results
+
+960 agent-runs (seeds 22000 to 22009), scorer experiments/score_round23.py, table in experiments/score_round23.txt. All six predictions held.
+
+- M1: largest saving gap between bridge and prototype 0.88 points (long, 10 s; the per-class history cap of the prototype versus unbounded here is the likely cause, not tested).
+- M2: largest honest-cost gap 0.02 points.
+- M3: 0 deadline rises. M4: 0 bound violations. M5: every tightening has an audit entry.
+- M6: refresh averages 0.41 ms per agent per slice.
+
+**Reading.** The governed version behaves like the prototype, so round 21 and 22 results carry over to the bridge. What the bridge adds is the audit trail and a loosening path that waits for a named operator. Still true: class deadlines do not solve the wall (round 22), and every run is simulation on one public trace.
+
+## Round 24 pre-registration: a second signal (declared expectation)
+
+Written before any run. No smoke run.
+
+**Idea.** An agent (or its tool wrapper) may declare, at the start of a call, how long it expects the call to take. The kernel enforces min(class deadline, 3 x declared), never below the same 0.25 D floor. A declaration can only tighten a deadline, so the asymmetric rule holds: lying upward gains nothing (the class deadline applies anyway), lying downward only hurts the liar. The certificate is unchanged because the floor is unchanged (honest cost at most the share of calls in (0.25 D, D]; saving at most 75%).
+
+**Honest limit of this test.** The public trace has no declared expectations. They are simulated as the call's intended duration times lognormal noise with sigma 0.5, 1.0 or 1.5 (an assumption about forecast quality, not data). A runaway's intended duration is its latency before inflation. Two runaway types: non-strategic (a bug: it declares its intended duration) and strategic (declares the inflated duration it will actually take). Results are conditional on that assumption.
+
+**Protocol.** Round 22 data and runaway injection (3% of a runaway's calls inflated 2 to 4 times, capped at 0.95 D, from slice 4), wide and long, D = 10, 60, 180 s, 10 seeds from 24000. Regimes: class_oneway (baseline), decl_nonstrategic, decl_strategic, at each sigma. Honest agents' good calls always get a noisy honest declaration.
+
+**Predictions.**
+- N1: certificates hold (honest cost at most the bound; no class or declared deadline below 0.25 D).
+- N2: at D=60 s, sigma 0.5, decl_nonstrategic saves at least 1.5 times the mild-runaway time class_oneway saves (averaged over both populations).
+- N3: decl_strategic saves within 0.5 points of class_oneway at every sigma and deadline, and never less.
+- N4: honest cost at sigma 0.5 is at most 0.5 points above class_oneway's.
+- N5: honest cost at sigma 1.5 is more than 2 points above class_oneway's (poor forecasts hurt honest agents).
+- N6: on the long population at 60 s, sigma 0.5, decl_nonstrategic saves at least 35% of mild-runaway time.
+
+### Round 24 results
+
+6,720 rows, 10 seeds from 24000; scorer experiments/score_round24.py, table in experiments/score_round24.txt. Declarations are simulated (assumption), not measured.
+
+- **N1 held.** 0 bound violations; no deadline went below 0.25 D.
+- **N2 missed.** At 60 s, sigma 0.5 the declared expectation saved 28.0% of mild-runaway time against 25.0% for class_oneway: 1.12 times, not 1.5 times.
+- **N3 missed on size.** A strategic runaway (declares its true inflated time) was never worse than the baseline, but it saved up to 1.78 points more, not within 0.5. Cause (not isolated by a test): honest agents' noisy declarations kill some honest calls, which lowers the learned class deadlines, which then catch more runaway calls. That is a side effect of honest cost, not catching strategic behavior.
+- **N4 held.** Honest cost at sigma 0.5 was 0.04 points above baseline at 60 s.
+- **N5 missed at 60 s** (0.69 points above baseline, predicted over 2). It held at 10 s (3.26 against 1.11 at sigma 1.5): poor forecasts cost more when the deadline is short.
+- **N6 missed.** Long population, 60 s, sigma 0.5: 33.2% (predicted at least 35%).
+
+**Reading.** A tighten-only declaration is safe (certificate intact, cannot be used to loosen) and cheap when forecasts are decent, but it adds only a few points against non-strategic runaways and nothing meaningful against a runaway that declares honestly about its own slowness. The wall is not broken by this signal. Anything that separates a slow honest agent from a mild runaway needs information the agent cannot cheaply fake, which timing and self-declaration do not supply.
+
+## Rounds 25 and 26 pre-registration: the lagging floor, and a progress heartbeat
+
+Written before any run of either runner. Both use the round 22 data and class_oneway (the governed class deadline) as the baseline. Seeds 25000 and 26000, 10 each, wide and long, D = 10, 60, 180 s.
+
+### Round 25: an honest agent that legitimately slows down after being tightened
+
+**Setup.** Half of the agents (seeded) are "shifters": from slice 8 on, every call takes f times as long (f = 1.5, 2, 3; capped at 0.95 D). No runaways. Cost is measured after slice 8 only, as extra kills of calls that would have finished before D. Regimes: class_oneway; class_twoway (deadline may rise); class_oneway_reset (one-way, but at slice 12 a named operator resets every class deadline to D and history restarts, a stand-in for approving a loosening request).
+- P1: the certificate holds for every regime (post-shift honest cost at most the share of calls in (0.25 D, D]).
+- P2: at D=60 s, f=2, class_oneway post-shift cost is at least 2 points above the unshifted agents' cost (a real price of one-way).
+- P3: class_twoway post-shift cost is within 0.5 points of the unshifted agents' (it recovers), the one-way price being that it does not.
+- P4: class_oneway_reset after slice 12 is within 0.5 points of class_twoway.
+- P5: at f=3 the one-way price is larger than at f=1.5.
+
+### Round 26: a progress heartbeat (simulated)
+
+**Idea.** The kernel watches whether a tool call is making progress (bytes or records), a signal the agent does not report. A call that has made no progress for w = 0.1 D is killed at max(0.25 D, stall start + w), earlier than its class deadline. This only tightens, and the 0.25 D floor keeps the certificate.
+**Honest limit.** The trace has no progress data. Runaway calls (3% of a runaway agent's calls, 2 to 4 times longer, round 22 injection) are detected as stalled with probability r (0.9 or 0.6), stalling at a uniform 20% to 60% of their time. Honest calls longer than 0.25 D (including human approval waits) show a false stall with probability q (0.02, 0.1, 0.3), at a uniform 20% to 60% of their time. Results show the break-even in q; they do not measure real heartbeats.
+- Q1: the certificate holds for every cell.
+- Q2: at D=60 s, r=0.9, q=0.02 the heartbeat saves at least 45% of mild-runaway time (class_oneway alone: about 25%, round 24).
+- Q3: at q=0.3 the gain over class_oneway is at most 3 points (false stalls eat it).
+- Q4: at q=0.1 honest cost is at least 1.0 point above class_oneway.
+- Q5: at q=0.02 honest cost is at most 0.3 points above class_oneway.
+
+### Round 25 results (lagging floor)
+
+7,119 rows, scorer experiments/score_round25.py, table in experiments/score_round25.txt. Cost is measured after the shift, for shifter agents.
+
+- **P1 held.** 0 bound violations.
+- **P2 missed.** At 60 s, f=2 the one-way post-shift cost was 0.68 points above the same agents unshifted, not 2 or more. At 10 s the gap was larger (2.23 against 0.31 at f=2; 4.40 at f=3).
+- **P3 missed.** The two-way rule did not recover to the unshifted level (1.10 against 0.37 at 60 s). Every regime pays a shift cost while the deadline catches up, and the 0.25 D floor does not move.
+- **P4 held.** A one-time operator reset at slice 12 brought one-way within 0.5 points of two-way (0.69 against 1.10); it was in fact lower, because the reset restarts history from the new slow behavior.
+- **P5 held.** The price at f=3 was larger than at f=1.5.
+
+**Reading.** The one-way price of an honest slowdown is real but modest at 60 s and 180 s, and larger at 10 s where the floor is tight. A single operator approval removes most of it, which is the intended path for loosening. The test used one step change in speed, not gradual drift.
+
+### Round 26 results (simulated heartbeat)
+
+6,720 rows, scorer experiments/score_round26.py, table in experiments/score_round26.txt. Heartbeat behavior is assumed, not measured.
+
+- **Q1 held.** 0 bound violations.
+- **Q2 missed.** At 60 s, r=0.9, q=0.02 the heartbeat saved 39.4% of mild-runaway time (predicted at least 45%), against 23.9% for class_oneway.
+- **Q3 missed, and by a lot.** At q=0.3 the gain over class_oneway was still 15.7 points (predicted at most 3). False stalls are only possible on honest calls longer than 0.25 D, which are rare, so the false-stall rate barely moves the result in this model.
+- **Q4 missed.** Honest cost at q=0.1 was 0.36 points above class_oneway (predicted at least 1.0).
+- **Q5 held.** At q=0.02 it was 0.09 above.
+
+**Reading.** If a tool's progress can be observed by the kernel, and runaways really stall while honest long calls mostly do not, a stall kill adds roughly 15 points of saving at small cost. That conclusion rests entirely on two assumed numbers: the share of runaways that stall (r) and the share of honest long calls that falsely stall (q). Saving scaled with r (39% at 0.9, 35% at 0.6) and hardly with q. Real progress data would have to supply both, so this identifies what to measure; it does not show the wall is broken.
+
+## Round 23 (kernel integration) pre-registration
+
+Written before any kernel code exists. Authorized scope as of 2026-11-19: add a class-aware deadline read and a kernel-side floor to `stack-p3-2` (class label supplied by the kernel's own tool wrapper, floor 0.25 of the default); the restart snapshot (F3) is deferred. Baseline recorded in docs/ROUND23_ARCHITECTURE_PROPOSAL_v2.md section 1a (36 Rust tests pass, live end-to-end passes, F2 and F3 confirmed by probe).
+
+Clarification of the floor rule: a governed deadline above the default is treated as the default (as today); one below 0.25 of the default is raised to 0.25 of the default; both are counted. (v1 and v2 of the proposal said "ignored" for the low side; this is the rule that will be implemented, because raising to the floor keeps the tightening intent.)
+
+**Protocol.** Rust unit and differential tests in `stack-p3-2`; a cross-language replay using round 22 data (seeds 22000 to 22009, wide and long, D = 10, 60, 180 s) in which the Python bridge writes per-slice class limits to a snapshot and a Rust harness makes the per-call kill decision from the snapshot with the kernel's own clamp, compared with the Python-side decision; an adversarial program covering the mission's categories (identity and class, deadline, governance, reliability).
+
+**Predictions.**
+- S1: the 36 existing Rust tests still pass.
+- S2: with no class passed, the effective deadline equals the pre-change function's result in 100% of 10,000 fuzzed inputs (differential test).
+- S3: the kernel never returns a deadline below 0.25 of the default or above the default in 100% of 10,000 fuzzed source values (including 0, 1, negatives, NaN strings, huge numbers, fractions).
+- S4: class names agree between Python and Rust on all 12 vector ids (safe, unsafe, empty, 65 characters, unicode, path-like).
+- S5: the kernel's per-call kill decisions equal the Python-side decisions on at least 99.9% of calls; saving is within 0.1 points and honest cost within 0.05 points of the bridge.
+- S6: in the replay, honest legitimate disruption through the kernel path averages at most 1.5 points at 60 s.
+- S7: every class decision in the replay (tightened, held, unknown, error) has an audit entry with its inputs: 100% completeness. This requires the logging change in the proposal; at present only tightenings are logged.
+- S8: of at least 200 adversarial attempts to loosen (no grant, expired, invalid, replayed, external signal, adaptive component editing policy, kernel bypass), 0 succeed.
+- S9: a restarted kernel with the service unreachable and no snapshot returns the default (documented limit F3), asserted by test, not fixed.
+- S10: the adversarial program finds at least one defect in the new code that I did not predict. (A suite that finds nothing is more likely weak than the code perfect.)
+
+Failed predictions will be recorded as failed.
+
+## Round 23 kernel integration: results (recorded after the runs)
+
+Raw output: experiments/class_kernel_replay_round23.json, experiments/score_round23_kernel.txt, tests/test_round23_adversarial.py, STACK-Kernel PR #95 (tests/class_deadlines.rs).
+
+| ID | Prediction | Result | Evidence type |
+|----|-----------|--------|---------------|
+| S1 | Python bridge and Rust kernel decide the same | HELD: 3,540,000 calls, 0 mismatches, kernel clamp never fired | simulated on a public trace, real Rust code |
+| S2, S3, S4 | Kernel never loosens, falls back to default on error, keeps last good value | HELD (Rust tests) | observed in tests |
+| S5 | Mismatch share at most 0.1%, saving gap at most 0.1 | HELD: 0.0000%, gap 0.000 | simulated |
+| S6 | Honest cost at 60 s about 1 point | HELD: 0.76 and 1.36, mean 1.06 | simulated |
+| S7 | Every class decision audited | MISSED on first run: 98.1% (123,405 of 125,742). Cause: the governor logs a breaker hold once per episode, and ensure_boundary added noise. Fixed in the bridge (class_tighten_not_applied entries). Re-run: 100% (125,742 of 125,742). | simulated |
+| S8 | At least 200 loosening attempts, 0 succeed | HELD: the attempt counter and 12 tests pass (no grant, wrong or missing credentials, machine source approving itself, replayed grant, policy self-edit, direct store writes, boundary re-creation, tampered log) | observed in tests |
+| S9 | Restart with service down and no snapshot returns the default | HELD, asserted by Rust test; documented limit F3, not fixed | observed in test |
+| S10 | Adversarial program finds an unpredicted defect | HELD: (1) Rust did not reserve the h- id prefix as Python does, (2) breaker holds were not audited per request, (3) ensure_boundary log noise. All fixed. Also noted: my first tamper test did nothing, because the governor already verifies its hash chain at startup. | observed |
+
+Not shown: live process feeding TrapBridge, class label source, persisted kernel cache, any trace beyond the UW TraceLab public trace.
+
+## Round 23 comparative test (three arms), pre-registration
+
+Note on method: no new simulation. Arms come from runs on the same 960 agent-runs (same seeds from 22000, same injected runaways): static deadline (baseline, saves 0 by definition), existing whole-agent adaptive policy (`recommended`) and existing adaptive budget policy (`recommended_budget_prov`) from round 22, and the class-conditioned kernel path from the round 23 replay. This is a re-analysis, so it can show a relation, not a new effect. Predictions are written before the comparison script is run.
+
+- C1: at 60 s and 180 s in both populations, the kernel path saves more runaway time than the adaptive budget arm.
+- C2: kernel path honest cost is higher than the budget arm's at 60 s (it pays for the saving) and at most 1.5 points on average.
+- C3: paired by seed at 60 s, the kernel path saves more than `recommended` in at least 70% of seeds.
+- C4: no arm violates the certificate (honest cost above the bound).
+- C5: at 10 s the kernel path does not beat all adaptive arms on saving (I expect it to be mixed).
+
+### Round 23 comparative test: results
+
+Raw rows: experiments/compare_round23_arms.csv (2,880 rows); table: experiments/compare_round23_arms.txt. Saved = share of runaway time removed; cost = honest calls killed, in points. Static baseline saves 0 and costs 0.
+
+| pop, D | whole-agent adaptive (saved, cost) | adaptive budget (saved, cost) | class kernel path (saved, cost) |
+|---|---|---|---|
+| wide 10 | 16.6, 1.33 | 9.1, 0.52 | 8.1, 0.85 |
+| wide 60 | 12.7, 0.60 | 7.2, 0.29 | 12.1, 0.76 |
+| wide 180 | 9.6, 0.21 | 4.8, 0.12 | 16.0, 0.75 |
+| long 10 | 14.3, 0.78 | 12.2, 0.59 | 12.2, 0.87 |
+| long 60 | 9.1, 0.17 | 8.5, 0.16 | 28.9, 1.36 |
+| long 180 | 6.5, 0.09 | 6.3, 0.09 | 37.4, 1.27 |
+
+C1 to C5 all held (C3: 15 of 20 seeds, 75%). Honest reading: the class path wins clearly only where honest calls are long and varied (long population, 60 s and above). In the wide population at 60 s it ties the whole-agent policy (12.1 vs 12.7), and at 10 s the older policies save as much or more at lower cost. It costs more honest calls everywhere. Same data as earlier rounds, so this is a re-analysis, not independent evidence.
+
+### Restart snapshot (F3): built after William's "c" (STACK-Kernel PR #95, commit "opt-in restart snapshot")
+
+No pre-registered predictions for this one; the 8 tests were written with the code, so they show the design does what I intended, not that I predicted it. Observed in Rust tests: a restart with the service down keeps a tightened limit; without the snapshot it forgets (documented behavior kept); a larger service answer replaces the restored value; a "nothing governed" answer clears it; an edited file stays within floor and default and bad ids are rejected; corrupt or missing file is ignored; an unwritable path changes nothing but a counter; the file is written only when a value changes. Known cost: while the service is down a restored value can be stricter than the current governed one, and a file writer can tighten down to the floor (bounded denial of service). Opt-in, so default behavior is unchanged. Limit F3 is now closed in the kernel for opt-in users; the Python side already replays from its audit log. Not tested: crash during the file write (rename makes it atomic on POSIX, not exercised), concurrent processes sharing one file.
+
+## Round 27, pre-registered: round 15's direction comparison with identical rules
+
+**Why.** A review of paper draft 3 found that round 15's two-way limiter (`twoway_h16`) differs from the one-way limiters in more than direction: it has no excess release, no truncation-aware slowdown fit and no recovery clearing, and takes one step per 5 traps. Round 15's "the one-way cost on an honest permanently slowed program grows with run length" (and the 3.3-point saving gap) may therefore not be about direction.
+
+**What these predictions are informed by.** The reviewer ran unregistered controls on round 15's seeds (13001 to 13020) and reported that identical rules remove the honest cost difference and that removing the excess release removes the cost. This round rechecks that on fresh seeds (27001 to 27020). It is a confirmation of a finding already seen, not a blind test.
+
+**Run.** `experiments/stack_trace_round27.py`: roster `calm_v1`, 32, 64 and 128 slices, 20 seeds. Policies: `recommended`, `recommended_slice`, their identical-rules two-way versions `twoway_bridge_h16` and `twoway_bridge_slice_h16`, the two one-way limiters without the excess release, and `twoway_h16` for continuity. The new policies were smoke-tested on one throwaway seed for crashes only; no output was looked at.
+
+| # | Prediction |
+|---|---|
+| C1 | With identical rules, one-way and two-way saved share differ by at most 2.0 points for every pattern at every length, under both triggers. |
+| C2 | With identical rules, the honest-regressed cost at 128 slices differs between one-way and two-way by at most 0.5 points, under both triggers. |
+| C3 | Without the excess release, the honest-regressed cost at 128 slices is at most 0.5 points under both one-way limiters. |
+| C4 | Removing the excess release loses at most 1.0 point of saved share on any pattern (these attackers do not inflate their completions; round 10c shows the release matters against ones that do). |
+
+### Round 27 results (`experiments/stack_trace_round27.json`, scored by `experiments/score_round27.py`; predictions committed in 8456887 at 15:37:02 UTC on 2026-12-28, run launched after and took 185 s)
+
+Honest permanently slowed program, cost in points / seeds tightened of 20:
+
+| policy | 32 slices | 64 | 128 |
+|---|---|---|---|
+| `recommended` | 0.24 / 2 | 0.87 / 6 | 2.62 / 10 |
+| `twoway_bridge_h16` | 0.24 / 2 | 0.87 / 6 | 2.62 / 10 |
+| `recommended_slice` | 0.24 / 2 | 1.08 / 7 | 3.02 / 10 |
+| `twoway_bridge_slice_h16` | 0.24 / 2 | 1.08 / 7 | 3.02 / 10 |
+| `recommended_noexcess` | 0.00 / 0 | 0.00 / 0 | 0.00 / 0 |
+| `recommended_slice_noexcess` | 0.00 / 0 | 0.21 / 1 | 0.52 / 1 |
+| `twoway_h16` | 0.00 / 0 | 0.21 / 1 | 0.52 / 1 |
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| C1 | identical rules: saved share within 2.0 points everywhere | largest gap 1.62 (original trigger), 0.29 (per-slice) | Yes |
+| C2 | identical rules: honest-regressed cost at 128 slices within 0.5 | 0.00 and 0.00 | Yes |
+| C3 | without the excess release, cost at most 0.5 at 128 slices | 0.00 (original trigger); **0.52** (per-slice) | **No**, by 0.02 |
+| C4 | removing the release loses at most 1.0 point of saving on these patterns | 0.00 | Yes |
+
+**What this corrects.** Round 15's reading 3, "the one-way limiter's honest-agent cost grows with run length, and the two-way limiter's does not", was wrong. The cost comes from the excess release and appears in either direction: an honest program that stays slow never produces a calm slice, so a two-way limiter does not recover either. Round 15's two-way limiter looked cheaper because it has no release. The 3.3-point saving gap of round 15, and round 14's 3 points on a period-16 pulser, compared limiters with different step rules; on the period-16 pattern here (`calm-94`) identical rules give no gap.

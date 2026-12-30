@@ -11,6 +11,9 @@ loosening never is. This module is that adaptation step, on top of the governanc
 and the kernel reads the governed per-agent limit (GET /boundaries/<id>, or Governor.boundary_status) before
 its next execution. The kernel itself is not modified and nothing here is Rust or C++.
 
+With Governor(advisory=True) the same policy only RECOMMENDS: each tightening waits for a named operator, and the
+kernel keeps the old limit until one approves it (docs/ADVISORY_MODE.md).
+
 Per-agent boundaries, one per numeric limit (every one an UPPER bound, so smaller is stricter):
 
     deadline_exceeded -> stack.agent.<agent>.deadline_ns
@@ -27,7 +30,7 @@ import math
 import statistics
 import re
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional
 
 from src.governance.validation import ValidationOutcome
@@ -105,6 +108,58 @@ class TrapPolicy:
     # reads DEGRADED and a person is asked to undo it). With a key the kernel picks tasks by a keyed hash of
     # (key, agent, seq) that the agent cannot predict. Set one in production.
     canary_key: Optional[str] = None
+    # Cost budget (round 17; off by default). The worst-case certificate (docs/CERTIFICATE.md) says an honest agent can lose
+    # at most the share of its tasks that finish between the new deadline and the old one. With cost_budget set (a share
+    # of tasks: 0.01, 0.05, 0.10, 0.25 or 0.50) a deadline tightening is clamped so that, by the agent's own history of
+    # completed durations, that share stays under the budget: the new deadline never goes below the (1 - budget) quantile of
+    # what the agent completes. Until cost_budget_min_reports slices of completed quantiles are known, nothing tightens
+    # (fails safe, like the rate rule). Operator-visible trade-off: an agent that completes slowly keeps a deadline near its
+    # old one, so it also gives up most of the saving; its hung tasks are still killed at the old deadline.
+    cost_budget: Optional[float] = None
+    cost_budget_min_reports: int = 5
+    cost_budget_recent_reports: int = 8
+    # Provisional floor for a new identity (round 20; off by default, None). While the agent has fewer than
+    # cost_budget_min_reports slices of history, a deadline tightening may go no lower than this share of the configured
+    # deadline (for example 0.9: one policy step) instead of being refused. Round 19 found that refusing lets an attacker
+    # who takes a new identity every few slices escape the limiter entirely (2.1% saved against 22.3%); this caps what a
+    # new identity can cost an honest agent (the share of its tasks in the top (1 - ratio) of the deadline) without
+    # waiting for history.
+    cost_budget_new_identity_ratio: Optional[float] = None
+    # Class-conditioned deadlines (round 23; off by default). A separate deadline per (agent, tool class), kept as a governed
+    # boundary stack.agent.<agent>.class.<class>.deadline_ns. Each time the kernel calls refresh_class_deadlines, a class with at
+    # least class_min_completions completed durations gets the target class_margin x its own 99th percentile, clamped to
+    # [class_floor x D, D], and the boundary moves there ONLY if that is lower (one way: a rise needs a named operator through
+    # request_loosening). The floor makes the certificate's saving ceiling 1 - class_floor (docs/CERTIFICATE.md, class section).
+    class_deadlines: bool = False
+    class_margin: float = 1.5
+    class_floor: float = 0.25
+    class_min_completions: int = 30
+    class_history: int = 5000          # completed durations kept per class (oldest dropped)
+    class_max_per_agent: int = 64      # classes tracked per agent (a flood of invented class names is ignored past this)
+
+    def __post_init__(self):
+        if self.class_deadlines and not (0.0 < self.class_floor <= 1.0 and self.class_margin >= 1.0
+                                         and self.class_min_completions >= 1):
+            raise ValueError("class_deadlines needs 0 < class_floor <= 1, class_margin >= 1, class_min_completions >= 1")
+        if self.cost_budget is not None and self.cost_budget not in COST_BUDGET_POINT:
+            raise ValueError(f"cost_budget must be one of {sorted(COST_BUDGET_POINT)}, got {self.cost_budget!r}")
+        r = self.cost_budget_new_identity_ratio
+        if r is not None and (self.cost_budget is None or not (0.729 <= r <= 1.0)):
+            raise ValueError("cost_budget_new_identity_ratio needs cost_budget and must lie in [0.729, 1.0]")
+
+
+# budget -> index into TrapBridge.QUANTILE_POINTS (0.50, 0.75, 0.90, 0.95, 0.99): the smallest point at or above 1 - budget,
+# so the floor is never lower than the budget needs. Budgets under 1% are not offered: the kernel reports no finer quantile.
+COST_BUDGET_POINT = {0.01: 4, 0.05: 3, 0.10: 2, 0.25: 1, 0.50: 0}
+
+
+def _quantile(obs, q: float) -> float:
+    """Linear-interpolated quantile (same convention as numpy's default)."""
+    xs = sorted(obs); n = len(xs)
+    if n == 1:
+        return xs[0]
+    pos = q * (n - 1); lo = int(math.floor(pos)); hi = min(lo + 1, n - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
 
 
 def _agent_key(agent_id: Any) -> Optional[str]:
@@ -121,8 +176,11 @@ class TrapBridge:
     def __init__(self, governor, *, defaults: Dict[str, float], policy: Optional[TrapPolicy] = None,
                  source: str = "stack-sentinel", credential: Optional[str] = None, max_agents: int = 1000,
                  is_expected: Optional[Callable[[dict], bool]] = None,
-                 agent_class: Optional[Callable[[str], Optional[str]]] = None):
-        """defaults: the configured starting limit for each of deadline_ns, tokens_capacity, memory_capacity_bytes
+                 agent_class: Optional[Callable[[str], Optional[str]]] = None,
+                 describe: Optional[Callable[[str], dict]] = None):
+        """describe(agent_id): extra facts for the person who decides, kept in each request's evidence as "detail" (the
+        whole of the evidence must stay under the signal interface's 4 KB).
+        defaults: the configured starting limit for each of deadline_ns, tokens_capacity, memory_capacity_bytes
         (a trap event's own execution context may supply a per-agent capacity, which is used instead)."""
         missing = {s for _r, (s, _f) in REASON_TO_LIMIT.items()} - set(defaults)
         if missing:
@@ -130,6 +188,7 @@ class TrapBridge:
         self.gov, self.defaults = governor, dict(defaults)
         self.policy, self.source, self.credential = policy or TrapPolicy(), source, credential
         self.max_agents, self.is_expected, self.agent_class = max_agents, is_expected, agent_class
+        self.describe = describe
         self._recent: Dict[str, Deque[str]] = defaultdict(lambda: deque(maxlen=self.policy.window_events))
         self._stamps: Dict[str, Deque[int]] = defaultdict(lambda: deque(maxlen=self.policy.window_events))
         self._medians: Dict[str, list] = defaultdict(list)   # completed-duration medians reported per agent
@@ -141,10 +200,13 @@ class TrapBridge:
         self._slow_cache: Dict[tuple, float] = {}
         self._tallied: Dict[str, Deque[str]] = defaultdict(lambda: deque(maxlen=4096))   # trap ids already in the slice tally
         self._reviews: Dict[str, dict] = {}        # agent -> pending review of its deadline tightening
+        self._recommended: Dict[str, tuple] = {}   # boundary id -> (agent, suffix, proposal id) waiting for an operator
         self._restore_pending: set = set()         # boundary ids with a DEGRADED verdict awaiting a person
         self.verdicts: List[dict] = []             # every verdict issued, in order (also in the audit log)
         self._tasks: Dict[str, int] = defaultdict(int)   # transactions reported per agent (see observe_transactions)
         self._agents: set = set()
+        self._class_ready: set = set()               # class boundaries already ensured
+        self._class_obs: Dict[tuple, Deque[float]] = {}   # (agent key, class key) -> completed durations (ns)
         self._tightened_boundaries: set = set()   # boundaries this bridge has tightened: never evicted
         self._last_seen: Dict[str, int] = {}      # agent -> ingest sequence of its last event or report
         self._seen_seq = 0
@@ -162,6 +224,44 @@ class TrapBridge:
 
     QUANTILE_POINTS = (0.50, 0.75, 0.90, 0.95, 0.99)
 
+    # What a restart would forget. `verdicts` (also in the audit log) and the slowdown cache are left out.
+    _STATE_PLAIN = ("_medians", "_baseline", "_quantiles", "_base_q", "_reviews", "_last_seen")
+    _STATE_DEQUES = ("_recent", "_stamps", "_slices", "_tallied")
+    _STATE_SETS = ("_drifting", "_restore_pending", "_agents", "_class_ready", "_tightened_boundaries")
+
+    def export_state(self) -> dict:
+        """Everything the bridge has learned, as plain JSON, for a process that does not stay running. The limits
+        themselves are the governor's (audit_path). Load it with import_state into a bridge with the same policy."""
+        return {"version": 1, **{n: dict(getattr(self, n)) for n in self._STATE_PLAIN},
+                **{n: {k: list(v) for k, v in getattr(self, n).items()} for n in self._STATE_DEQUES},
+                **{n: sorted(getattr(self, n)) for n in self._STATE_SETS},
+                "_tasks": dict(self._tasks), "counts": dict(self.counts), "_seen_seq": self._seen_seq,
+                "_recommended": {k: list(v) for k, v in self._recommended.items()},
+                "_class_obs": [[list(k), list(v)] for k, v in self._class_obs.items()]}
+
+    def import_state(self, state: dict) -> None:
+        """Undo of export_state, for a bridge that has seen nothing yet."""
+        if state.get("version") != 1:
+            raise ValueError(f"unknown trap bridge state version {state.get('version')!r}")
+        if self._seen_seq or self._agents:
+            raise ValueError("import_state needs a bridge that has seen nothing yet")
+        for n in self._STATE_PLAIN + ("_tasks", "counts"):
+            getattr(self, n).update(state[n])
+        for n in self._STATE_DEQUES:
+            for k, v in state[n].items():
+                getattr(self, n)[k].extend(v)               # the default factory sets each window's size
+        for n in self._STATE_SETS:
+            getattr(self, n).update(state[n])
+        self._seen_seq = state["_seen_seq"]
+        for bid, (agent, suffix, pid) in state["_recommended"].items():
+            try:
+                self.gov.proposals.get_proposal(pid)
+            except KeyError:
+                continue                                    # a governor without that history: nothing to wait for
+            self._recommended[bid] = (agent, suffix, pid)
+        for k, v in state["_class_obs"]:
+            self._class_obs[tuple(k)] = deque(v, maxlen=self.policy.class_history)
+
     def _touch(self, agent: str) -> None:
         self._seen_seq += 1
         self._last_seen[agent] = self._seen_seq
@@ -170,9 +270,10 @@ class TrapBridge:
         """Make room for a new agent by forgetting the registered agent that has been quiet longest and whose
         limits were never tightened. A flood of throwaway ids then churns instead of locking later agents out
         for good (red team finding S3, docs/RED_TEAM.md). An agent whose limit was tightened is never evicted:
-        its boundary and its evidence must survive. Returns False when every agent has been tightened."""
+        its boundary and its evidence must survive (the same while a recommendation waits for an operator).
+        Returns False when every agent is protected."""
         candidates = [a for a in self._agents if not any(
-            self.boundary_id(a, s) in self._tightened_boundaries for _r, (s, _f) in REASON_TO_LIMIT.items())]
+            self.boundary_id(a, s) in self._tightened_boundaries or self.boundary_id(a, s) in self._recommended for _r, (s, _f) in REASON_TO_LIMIT.items())]
         if not candidates:
             return False
         victim = min(candidates, key=lambda a: self._last_seen.get(a, -1))
@@ -200,6 +301,7 @@ class TrapBridge:
         if not (ok_int(canary_tasks) and ok_int(canary_deadline_traps) and canary_tasks <= n
                 and canary_deadline_traps <= canary_tasks):
             canary_tasks, canary_deadline_traps = 0, 0
+        self._adopt_decisions(key)
         self._review_if_due(key)            # over completed slices only: this slice's traps are not in yet
         self._touch(key)
         self._tasks[key] += n
@@ -314,6 +416,135 @@ class TrapBridge:
             except (ValueError, KeyError):
                 self.counts["rejected_input"] += 1
 
+    def deadline_floor(self, agent_key: str) -> Optional[float]:
+        """The lowest deadline the cost budget allows for this agent, or None if no budget is set or too little is known.
+
+        Uses the agent's own per-slice completed-duration quantile at the budget's point: the larger of its mean over all
+        retained slices and its mean over the last cost_budget_recent_reports slices (so a slowdown raises the floor
+        quickly and a recovery lowers it slowly). Completed tasks exclude the ones already killed, so the true share of all
+        tasks above this floor is at most the budget."""
+        if self.policy.cost_budget is None:
+            return None
+        qs = self._quantiles.get(agent_key)
+        if not qs or len(qs) < self.policy.cost_budget_min_reports:
+            return None
+        i = COST_BUDGET_POINT[self.policy.cost_budget]
+        col = [q[i] for q in qs]
+        return max(statistics.fmean(col), statistics.fmean(col[-self.policy.cost_budget_recent_reports:]))
+
+    # ---------- class-conditioned deadlines (round 23) ----------
+
+    def _class_boundary(self, agent: str, ckey: str) -> str:
+        return f"stack.agent.{agent}.class.{ckey}.deadline_ns"
+
+    def _class_keys(self, agent_id: Any, tool_class: Any):
+        agent, ckey = _agent_key(agent_id), _agent_key(tool_class)
+        return (agent, ckey) if agent is not None and ckey is not None else (None, None)
+
+    def observe_class_durations(self, agent_id: str, tool_class: str, completed_ns: Iterable[float]) -> int:
+        """Record durations of calls of this class that COMPLETED (were not killed). Returns how many were kept. Does not
+        change any limit; refresh_class_deadlines does."""
+        if not self.policy.class_deadlines:
+            return 0
+        agent, ckey = self._class_keys(agent_id, tool_class)
+        if agent is None:
+            self.counts["class_malformed"] += 1
+            return 0
+        key = (agent, ckey)
+        if key not in self._class_obs:
+            if sum(1 for a, _c in self._class_obs if a == agent) >= self.policy.class_max_per_agent:
+                self.counts["class_cap"] += 1
+                return 0
+            if agent not in self._agents and len(self._agents) >= self.max_agents and not self._evict_idle_agent():
+                self.counts["agent_cap"] += 1
+                return 0
+            self._class_obs[key] = deque(maxlen=self.policy.class_history)
+        kept = 0
+        for x in completed_ns:
+            if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0:
+                self._class_obs[key].append(float(x)); kept += 1
+        return kept
+
+    def class_deadline(self, agent_id: str, tool_class: str) -> float:
+        """What the kernel should enforce for this agent's calls of this class: the governed class deadline, or the configured
+        deadline_ns if the class has none yet."""
+        agent, ckey = self._class_keys(agent_id, tool_class)
+        if agent is not None and (agent, ckey) in self._class_obs:
+            bid = self._class_boundary(agent, ckey)
+            try:
+                return float(self.gov.boundaries.get_boundary(bid).current_limit)
+            except (KeyError, ValueError):
+                pass
+        return float(self.defaults["deadline_ns"])
+
+    def refresh_class_deadlines(self, agent_id: str) -> Dict[str, float]:
+        """Re-read this agent's class histories and tighten any class whose target is below its current deadline. Call at
+        the start of each reporting slice. Returns {class key: new deadline} for classes that changed. Never loosens."""
+        changed: Dict[str, float] = {}
+        if not self.policy.class_deadlines:
+            return changed
+        agent = _agent_key(agent_id)
+        if agent is None:
+            return changed
+        D, p = float(self.defaults["deadline_ns"]), self.policy
+        for (a, ckey), obs in list(self._class_obs.items()):
+            if a != agent:
+                continue
+            bid = self._class_boundary(agent, ckey)
+            self.counts["class_decisions"] += 1
+            if len(obs) < p.class_min_completions:
+                self._class_audit("class_deadline_unknown", bid, {"completed": len(obs), "needed": p.class_min_completions})
+                continue
+            target = min(D, max(p.class_floor * D, p.class_margin * _quantile(obs, 0.99)))
+            if bid not in self._class_ready:        # once: ensure_boundary logs "configured_limit_ignored" on every later call
+                self.gov.ensure_boundary(bid, "agent_limit", D)
+                self._class_ready.add(bid)
+            current = float(self.gov.boundaries.get_boundary(bid).current_limit)
+            if not target < current:
+                self._class_audit("class_deadline_held", bid, {"completed": len(obs), "target_ns": target, "current_ns": current})
+                continue
+            self._agents.add(agent); self._touch(agent)
+            try:
+                reply = self.gov.propose_tightening(
+                    bid, source=self.source, credential=self.credential, new_limit=target,
+                    reason=f"class deadline {p.class_margin} x p99 of {len(obs)} completed calls",
+                    evidence={"agent": agent, "class": ckey, "completed": len(obs), "target_ns": target},
+                    idempotency_key=f"class-{bid}-{int(target)}")
+            except (ValueError, KeyError):
+                self.counts["rejected_input"] += 1
+                continue
+            self.counts["class_reply_" + str(reply.get("status"))] += 1
+            self._note_recommendation(bid, agent, "class", reply)
+            if reply.get("status") not in ("applied", "applied_clamped"):
+                # The governor logs a breaker hold once per hold episode, not per request, so the bridge records each
+                # refused request itself: every class decision is then in the log.
+                self._class_audit("class_tighten_not_applied", bid, {"status": reply.get("status"), "reason": reply.get("reason"),
+                                                                       "target_ns": target, "current_ns": current})
+            if reply.get("status") in ("applied", "applied_clamped"):
+                self._tightened_boundaries.add(bid)
+                self.counts["class_tightened"] += 1
+                self.counts["class_audited"] += 1
+                changed[ckey] = float(reply.get("limit_after", target))
+        return changed
+
+    def _class_audit(self, kind: str, bid: str, info: dict) -> None:
+        """Record a class decision that changed nothing. If the audit write fails nothing else changes and the failure is counted."""
+        try:
+            self.gov.audit.append(kind, {"boundary_id": bid, "source": self.source, **info})
+            self.counts["class_audited"] += 1
+        except Exception:
+            self.counts["audit_write_failed"] += 1
+
+    def request_class_loosening(self, agent_id: str, tool_class: str, new_limit_ns: float, reason: str = "") -> dict:
+        """Ask a named operator to raise one class deadline. Nothing changes until an operator approves it."""
+        agent, ckey = self._class_keys(agent_id, tool_class)
+        if agent is None or (agent, ckey) not in self._class_obs:
+            return {"status": "rejected", "reason": "unknown agent or class"}
+        bid = self._class_boundary(agent, ckey)
+        self.gov.ensure_boundary(bid, "agent_limit", float(self.defaults["deadline_ns"]))
+        return self.gov.request_loosening(bid, requested_by=self.source, credential=self.credential,
+                                          new_limit=float(new_limit_ns), reason=reason or "class deadline too tight")
+
     def _min_rate_for(self, agent_id: Any) -> float:
         by_class = self.policy.min_rate_by_class
         if by_class and self.agent_class is not None:
@@ -339,6 +570,27 @@ class TrapBridge:
         if self.policy.canary_key:
             plan["key"] = self.policy.canary_key
         return plan
+
+    def _adopt_decisions(self, agent: str) -> None:
+        """Advisory mode: an operator may have decided a recommendation since this agent's last report. An approved
+        one is a tightening like any other, so it gets the same canary review and is never evicted."""
+        for bid, (a, suffix, pid) in list(self._recommended.items()):
+            if a != agent:
+                continue
+            status = self.gov.proposals.get_proposal(pid).status.value
+            if status == "pending_review":
+                continue
+            del self._recommended[bid]
+            self.counts[f"recommendation_{status}"] += 1
+            if status == "applied":
+                self._tightened_boundaries.add(bid)
+                b = self.gov.boundaries.get_boundary(bid)
+                self._schedule_review(agent, suffix, {"version": b.version, "limit_after": float(b.current_limit)})
+
+    def _note_recommendation(self, bid: str, agent: str, suffix: str, reply: dict) -> None:
+        if reply.get("status") == "recommended":
+            self._recommended[bid] = (agent, suffix, reply["proposal_id"])
+            self.counts["recommended"] += 1
 
     def _schedule_review(self, agent: str, suffix: str, reply: dict) -> None:
         """Each applied tightening (re)starts the review episode: the first verdict comes validate_after slices after
@@ -517,16 +769,36 @@ class TrapBridge:
         evidence = {k: ev.get(k) for k in ("trap_id", "agent_id", "boundary_layer", "trap_reason", "trap_outcome",
                                             "tokens_deficit", "nanoseconds_since_deadline", "memory_requested_bytes")}
         evidence["traps_in_window"] = len(window)
+        if self.describe is not None:
+            evidence["detail"] = self.describe(ev.get("agent_id"))
+        factor = self.policy.factor
+        if self.policy.cost_budget is not None and suffix == "deadline_ns":
+            floor = self.deadline_floor(agent)
+            if floor is None and self.policy.cost_budget_new_identity_ratio is not None:
+                floor = self.policy.cost_budget_new_identity_ratio * float(self.defaults["deadline_ns"])
+                self.counts["budget_provisional"] += 1
+            if floor is None:
+                self.counts["budget_unknown"] += 1
+                return None
+            current = float(self.gov.boundaries.get_boundary(self.boundary_id(agent, suffix)).current_limit)
+            if floor >= current:
+                self.counts["budget_held"] += 1
+                window.clear(); stamps.clear()
+                return None
+            factor = max(factor, floor / current)       # tighten by the policy step, but never below the floor
+            if factor > self.policy.factor:
+                self.counts["budget_clamped"] += 1
         try:
             reply = self.gov.propose_tightening(
                 self.boundary_id(agent, suffix), source=self.source, credential=self.credential,
-                factor=self.policy.factor, reason=f"{len(window)} {reason} traps for {agent}",
+                factor=factor, reason=f"{len(window)} {reason} traps for {agent}",
                 evidence=evidence, idempotency_key=f"trap-{trap_id}")
         except (ValueError, KeyError):
             self.counts["rejected_input"] += 1
             return None
         window.clear()  # the next tightening needs a fresh pattern
         stamps.clear()
+        self._note_recommendation(self.boundary_id(agent, suffix), agent, suffix, reply)
         if reply.get("status") in ("applied", "applied_clamped"):
             self._tightened_boundaries.add(self.boundary_id(agent, suffix))
             self._schedule_review(agent, suffix, reply)
