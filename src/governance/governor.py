@@ -719,6 +719,16 @@ class Governor:
             or (p.status == ProposalStatus.PENDING and p.direction.value in ("loosen", "disable"))
         ]
 
+    def list_holds(self) -> list:
+        """Boundaries whose automatic tightening is paused until an operator acknowledges it.
+        Holds are not proposals, so list_pending_review does not carry them. Cooldown holds are
+        left out: they expire by themselves."""
+        if self.max_auto_tightenings is None:
+            return []
+        return [{"boundary_id": b.boundary_id, "reason": self._tightening_hold(b.boundary_id)}
+                for b in self.boundaries.list_boundaries()
+                if self._auto_tightenings.get(b.boundary_id, 0) >= self.max_auto_tightenings]
+
     def get_evidence_pack(self, proposal_id: str) -> dict:
         proposal = self.proposals.get_proposal(proposal_id)
         boundary = None

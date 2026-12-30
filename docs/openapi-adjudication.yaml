@@ -80,10 +80,10 @@ paths:
           description: Chain status
   /proposals/pending:
     get:
-      summary: List proposals awaiting operator decision
+      summary: List proposals awaiting operator decision, and paused limits
       responses:
         "200":
-          description: Pending proposals
+          description: "`proposals`: pending proposals. `holds`: boundaries whose automatic tightening is paused until an operator acknowledges it (there is no HTTP acknowledge call; use `Governor.acknowledge_tightening`)."
   /proposals/{id}/evidence:
     get:
       summary: Evidence pack for offline audit

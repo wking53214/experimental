@@ -235,6 +235,16 @@ class TestSignalEndpoints:
         code, st = call(port, "GET", "/boundaries/sig_a", headers=self.SRC)
         assert code == 200 and st["limit"] == pytest.approx(90.0) and st["remaining_before_breaker"] == 2
 
+    def test_a_paused_limit_shows_in_the_review_queue(self, port, monkeypatch):
+        monkeypatch.setattr(srv, "SOURCE_TOKENS", {"src-monitor-1": "monitor"})
+        monkeypatch.setattr(srv, "OPERATOR_TOKENS", {"tok-alice": "alice"})
+        self._mk(port, "sig_hold")
+        for n in range(3):
+            call(port, "POST", "/signals/tighten",
+                 {"boundary_id": "sig_hold", "factor": 0.9, "idempotency_key": f"h{n}"}, headers=self.SRC)
+        code, body = call(port, "GET", "/proposals/pending", headers=self.OP)
+        assert code == 200 and "sig_hold" in [h["boundary_id"] for h in body["holds"]]
+
     def test_a_retry_with_the_same_key_is_a_duplicate(self, port, monkeypatch):
         monkeypatch.setattr(srv, "SOURCE_TOKENS", {"src-monitor-1": "monitor"})
         monkeypatch.setattr(srv, "OPERATOR_TOKENS", {"tok-alice": "alice"})

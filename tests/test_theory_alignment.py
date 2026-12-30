@@ -171,3 +171,26 @@ class TestAuditTrail:
             for root, _, names in os.walk(store_dir) for f in names
         )
         assert "alice" in contents
+
+
+def test_held_boundaries_are_listed_until_acknowledged(tmp_path):
+    g = Governor(unverified_operators=True, store_path=str(tmp_path / "s"))
+    g.boundaries.create_boundary("cpu", "cpu", 100)
+    g.boundaries.create_boundary("quiet", "cpu", 100)
+    assert g.list_holds() == []
+    for _ in range(Governor.DEFAULT_MAX_AUTO_TIGHTENINGS):
+        g.execute_against_boundary("cpu", g.boundaries.get_boundary("cpu").current_limit * 1.05)
+        for _ in range(3):
+            g.execute_against_boundary("cpu", g.boundaries.get_boundary("cpu").current_limit * 1.05)
+        approved, _ = g.authorize_proposal(g.detect_and_propose_adaptation("cpu"))
+        g.apply_approved_proposal(approved)
+    assert [h["boundary_id"] for h in g.list_holds()] == ["cpu"]
+    assert "human" in g.list_holds()[0]["reason"]
+    g.acknowledge_tightening("cpu", "alice")
+    assert g.list_holds() == []
+
+
+def test_no_limit_means_no_holds(tmp_path):
+    g = Governor(store_path=str(tmp_path / "s"), max_auto_tightenings=None)
+    g.boundaries.create_boundary("cpu", "cpu", 100)
+    assert g.list_holds() == []
