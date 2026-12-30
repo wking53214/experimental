@@ -1,287 +1,198 @@
 """
-Telemetry ingestion framework for real-world Governor integration.
+Telemetry intake: read metrics (Prometheus text, JSON, CSV) and turn threshold breaches into tightening requests.
 
-Enables adapting metrics from any source (Prometheus, CloudWatch, logs, JSON, CSV)
-into Governor boundary signals and anomaly detection.
+A batch with one unreadable or non-finite reading is rejected whole, so a bad value can never hide a real one.
+Each name + label set is its own series. Requests go through Governor.propose_tightening, which cannot raise a limit.
 """
 
+import csv
+import hashlib
+import json
+import math
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Protocol, Tuple
-import json
+from io import StringIO
+from typing import Any, Dict, List, Optional, Tuple
+
+AGGREGATIONS = ("max", "min", "mean", "p95", "latest")
+
+_SAMPLE = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(?:\{(.*)\})?\s+(\S+)(?:\s+(-?\d+))?")
+_LABEL = re.compile(r'\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:\\.|[^"\\])*)"\s*(?:,|$)')
+
+
+def _require_finite(value: Any, what: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{what} must be a finite number, got {value!r}")
+
+
+def _text(data: Any) -> str:
+    if isinstance(data, bytes):
+        return data.decode("utf-8")
+    if isinstance(data, str):
+        return data
+    raise ValueError(f"expected str or bytes, got {type(data).__name__}")
 
 
 @dataclass
 class MetricPoint:
-    """A single telemetry data point."""
+    """A single reading. Timestamps are in seconds."""
     timestamp: float
     value: float
     labels: Dict[str, str] = field(default_factory=dict)
     source: str = ""
     unit: Optional[str] = None
 
-    def __repr__(self) -> str:
-        return f"MetricPoint(ts={self.timestamp:.1f}, v={self.value}, src={self.source})"
+    def __post_init__(self) -> None:
+        _require_finite(self.timestamp, "timestamp")
+        _require_finite(self.value, "value")
 
 
 @dataclass
 class MetricStream:
-    """A named stream of metric points over time."""
+    """One series: a metric name plus one label set, in time order."""
     name: str
     points: List[MetricPoint] = field(default_factory=list)
-    metric_type: str = "gauge"  # gauge, counter, histogram
+    metric_type: str = "gauge"
     unit: Optional[str] = None
+    labels: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def series_id(self) -> str:
+        if not self.labels:
+            return self.name
+        inner = ",".join(f"{k}={json.dumps(v)}" for k, v in sorted(self.labels.items()))
+        return f"{self.name}{{{inner}}}"
 
     def add_point(self, point: MetricPoint) -> None:
-        """Add a metric point, maintaining time order."""
         self.points.append(point)
         self.points.sort(key=lambda p: p.timestamp)
 
     def latest(self) -> Optional[MetricPoint]:
-        """Get most recent metric point."""
         return self.points[-1] if self.points else None
 
     def time_range(self) -> Tuple[Optional[float], Optional[float]]:
-        """Get (start_ts, end_ts) of metric stream."""
         if not self.points:
             return None, None
         return self.points[0].timestamp, self.points[-1].timestamp
 
 
+def _group(streams: List[MetricStream], into: Dict[str, MetricStream]) -> Dict[str, MetricStream]:
+    """Add every point to the series matching its name and labels."""
+    for stream in streams:
+        for point in stream.points:
+            series = MetricStream(stream.name, [], stream.metric_type, stream.unit, dict(point.labels))
+            into.setdefault(series.series_id, series).add_point(point)
+    return into
+
+
 class MetricAdapter(ABC):
-    """Abstract base for metric format adapters."""
+    """Turns one input format into streams. parse() raises ValueError on anything it cannot read."""
 
     @abstractmethod
     def parse(self, data: Any) -> List[MetricStream]:
-        """
-        Parse raw data into metric streams.
-
-        Args:
-            data: Raw input (dict, str, bytes, file-like)
-
-        Returns:
-            List of MetricStream objects
-        """
         pass
 
-    @abstractmethod
     def validate(self, data: Any) -> Tuple[bool, str]:
-        """
-        Validate that data can be parsed.
-
-        Returns:
-            (is_valid, error_message)
-        """
-        pass
+        try:
+            self.parse(data)
+        except ValueError as e:
+            return False, str(e)
+        return True, ""
 
 
 class PrometheusAdapter(MetricAdapter):
-    """Adapter for Prometheus text format and remote write protocol."""
+    """Prometheus text exposition format. Timestamps are milliseconds; a missing one means now."""
 
     def parse(self, data: Any) -> List[MetricStream]:
-        """
-        Parse Prometheus text format or remote write JSON.
-
-        Text format example:
-            cpu_usage_percent{job="app",instance="host1"} 45.2 1699000000000
-            memory_bytes{job="app"} 1024000 1699000000000
-        """
-        streams: Dict[str, MetricStream] = {}
-
-        if isinstance(data, str):
-            lines = data.strip().split("\n")
-        elif isinstance(data, bytes):
-            lines = data.decode("utf-8").strip().split("\n")
-        else:
-            raise ValueError(f"PrometheusAdapter: unsupported input type {type(data)}")
-
-        for line in lines:
+        samples = []
+        for number, line in enumerate(_text(data).split("\n"), 1):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-
+            match = _SAMPLE.fullmatch(line)
+            if not match:
+                raise ValueError(f"line {number}: not a Prometheus sample")
+            name, label_text, value, millis = match.groups()
             try:
-                # Parse: metric_name{labels} value timestamp
-                if "{" in line:
-                    metric_part, rest = line.split("{", 1)
-                    labels_part, value_part = rest.split("}", 1)
-                    metric_name = metric_part.strip()
+                timestamp = int(millis) / 1000.0 if millis else datetime.now().timestamp()
+                point = MetricPoint(timestamp, float(value), self._labels(label_text), "prometheus")
+            except ValueError as e:
+                raise ValueError(f"line {number}: {e}")
+            samples.append(MetricStream(name, [point]))
+        if not samples:
+            raise ValueError("no samples found")
+        return list(_group(samples, {}).values())
 
-                    # Parse labels
-                    labels = {}
-                    if labels_part.strip():
-                        for pair in labels_part.split(","):
-                            k, v = pair.split("=")
-                            labels[k.strip()] = v.strip().strip('"')
-                else:
-                    metric_name = line.split()[0]
-                    labels = {}
-                    value_part = " ".join(line.split()[1:])
-
-                parts = value_part.split()
-                value = float(parts[0])
-                timestamp = float(parts[1]) / 1000.0 if len(parts) > 1 else datetime.now().timestamp()
-
-                if metric_name not in streams:
-                    streams[metric_name] = MetricStream(
-                        name=metric_name,
-                        metric_type="gauge",
-                    )
-
-                point = MetricPoint(
-                    timestamp=timestamp,
-                    value=value,
-                    labels=labels,
-                    source="prometheus",
-                )
-                streams[metric_name].add_point(point)
-
-            except Exception:
-                continue
-
-        return list(streams.values())
-
-    def validate(self, data: Any) -> Tuple[bool, str]:
-        try:
-            if not isinstance(data, (str, bytes)):
-                return False, "Expected str or bytes"
-            if isinstance(data, bytes):
-                data = data.decode("utf-8")
-            if not data.strip():
-                return False, "Empty input"
-            return True, ""
-        except Exception as e:
-            return False, str(e)
+    @staticmethod
+    def _labels(text: Optional[str]) -> Dict[str, str]:
+        labels: Dict[str, str] = {}
+        text = (text or "").strip()
+        position = 0
+        while position < len(text):
+            match = _LABEL.match(text, position)
+            if not match:
+                raise ValueError("malformed labels")
+            labels[match.group(1)] = re.sub(
+                r'\\([\\"n])', lambda m: "\n" if m.group(1) == "n" else m.group(1), match.group(2))
+            position = match.end()
+        return labels
 
 
 class JSONAdapter(MetricAdapter):
-    """Adapter for JSON metric format."""
+    """{"metrics": [{"name", "type"?, "unit"?, "points": [{"timestamp", "value", "labels"?}]}]}"""
 
     def parse(self, data: Any) -> List[MetricStream]:
-        """
-        Parse JSON metric format.
-
-        Expected structure:
-        {
-            "metrics": [
-                {
-                    "name": "cpu_usage",
-                    "type": "gauge",
-                    "unit": "percent",
-                    "points": [
-                        {"timestamp": 1699000000, "value": 45.2, "labels": {...}}
-                    ]
-                }
-            ]
-        }
-        """
-        if isinstance(data, str):
-            data = json.loads(data)
-        elif isinstance(data, bytes):
-            data = json.loads(data.decode("utf-8"))
-
-        streams = []
-        for metric_def in data.get("metrics", []):
-            stream = MetricStream(
-                name=metric_def["name"],
-                metric_type=metric_def.get("type", "gauge"),
-                unit=metric_def.get("unit"),
-            )
-
-            for point_def in metric_def.get("points", []):
-                point = MetricPoint(
-                    timestamp=point_def["timestamp"],
-                    value=point_def["value"],
-                    labels=point_def.get("labels", {}),
-                    source="json",
-                    unit=metric_def.get("unit"),
-                )
-                stream.add_point(point)
-
-            if stream.points:
-                streams.append(stream)
-
-        return streams
-
-    def validate(self, data: Any) -> Tuple[bool, str]:
+        if isinstance(data, (str, bytes)):
+            data = json.loads(_text(data))
+        if not isinstance(data, dict) or not isinstance(data.get("metrics"), list):
+            raise ValueError("expected a 'metrics' list")
+        samples = []
         try:
-            if isinstance(data, (str, bytes)):
-                test = json.loads(data if isinstance(data, str) else data.decode("utf-8"))
-            else:
-                test = data
-            if not isinstance(test.get("metrics"), list):
-                return False, "Expected 'metrics' key with list value"
-            return True, ""
-        except Exception as e:
-            return False, str(e)
+            for metric in data["metrics"]:
+                name, unit = metric["name"], metric.get("unit")
+                if not isinstance(name, str) or not name:
+                    raise ValueError("metric name must be a non-empty string")
+                points = [MetricPoint(p["timestamp"], p["value"], dict(p.get("labels", {})), "json", unit)
+                          for p in metric["points"]]
+                samples.append(MetricStream(name, points, metric.get("type", "gauge"), unit))
+        except (KeyError, TypeError, AttributeError) as e:
+            raise ValueError(f"malformed metric: {e!r}")
+        return list(_group(samples, {}).values())
 
 
 class CSVAdapter(MetricAdapter):
-    """Adapter for CSV metric format."""
+    """Header must include timestamp, metric_name, value. 'unit' is optional; other columns are labels."""
+
+    REQUIRED = ("timestamp", "metric_name", "value")
 
     def parse(self, data: Any) -> List[MetricStream]:
-        """
-        Parse CSV format with columns: timestamp,metric_name,value,unit,labels...
-
-        Example:
-            timestamp,metric_name,value,unit
-            1699000000,cpu_usage,45.2,percent
-            1699000010,cpu_usage,46.1,percent
-        """
-        import csv
-        from io import StringIO
-
-        if isinstance(data, bytes):
-            data = data.decode("utf-8")
-
-        streams: Dict[str, MetricStream] = {}
-        reader = csv.DictReader(StringIO(data))
-
+        reader = csv.DictReader(StringIO(_text(data).strip()))
+        missing = [c for c in self.REQUIRED if c not in (reader.fieldnames or [])]
+        if missing:
+            raise ValueError(f"missing column(s): {', '.join(missing)}")
+        samples = []
         for row in reader:
-            metric_name = row.get("metric_name", "unknown")
-            timestamp = float(row.get("timestamp", 0))
-            value = float(row.get("value", 0))
-            unit = row.get("unit", None)
-
-            # Extract label columns (anything not in standard columns)
-            standard_cols = {"timestamp", "metric_name", "value", "unit"}
-            labels = {k: v for k, v in row.items() if k not in standard_cols and v}
-
-            if metric_name not in streams:
-                streams[metric_name] = MetricStream(
-                    name=metric_name,
-                    metric_type="gauge",
-                    unit=unit,
-                )
-
-            point = MetricPoint(
-                timestamp=timestamp,
-                value=value,
-                labels=labels,
-                source="csv",
-                unit=unit,
-            )
-            streams[metric_name].add_point(point)
-
-        return list(streams.values())
-
-    def validate(self, data: Any) -> Tuple[bool, str]:
-        try:
-            if isinstance(data, bytes):
-                data = data.decode("utf-8")
-            if not data.strip():
-                return False, "Empty input"
-            lines = data.strip().split("\n")
-            if len(lines) < 2:
-                return False, "CSV needs header + at least 1 data row"
-            return True, ""
-        except Exception as e:
-            return False, str(e)
+            number = reader.line_num
+            if None in row or None in row.values():
+                raise ValueError(f"line {number}: wrong number of fields")
+            if not all(row[c].strip() for c in self.REQUIRED):
+                raise ValueError(f"line {number}: empty required field")
+            unit = row.get("unit") or None
+            labels = {k: v for k, v in row.items() if k not in self.REQUIRED + ("unit",) and v}
+            try:
+                point = MetricPoint(float(row["timestamp"]), float(row["value"]), labels, "csv", unit)
+            except ValueError as e:
+                raise ValueError(f"line {number}: {e}")
+            samples.append(MetricStream(row["metric_name"], [point], unit=unit))
+        if not samples:
+            raise ValueError("no data rows")
+        return list(_group(samples, {}).values())
 
 
 class TelemetryIngestor:
-    """Main ingestion engine for telemetry from any source."""
+    """Parses batches and keeps every series seen so far."""
 
     def __init__(self):
         self.adapters: Dict[str, MetricAdapter] = {
@@ -292,136 +203,116 @@ class TelemetryIngestor:
         self.streams: Dict[str, MetricStream] = {}
 
     def register_adapter(self, name: str, adapter: MetricAdapter) -> None:
-        """Register a custom adapter."""
         self.adapters[name] = adapter
 
     def ingest(self, data: Any, format: str) -> List[MetricStream]:
-        """
-        Ingest telemetry data in specified format.
-
-        Args:
-            data: Raw telemetry data
-            format: Format name ('prometheus', 'json', 'csv', or custom)
-
-        Returns:
-            List of MetricStream objects
-        """
+        """Returns this batch only, separate from the accumulated series. Raises ValueError and keeps nothing."""
         if format not in self.adapters:
-            raise ValueError(f"Unknown format: {format}. Available: {list(self.adapters.keys())}")
+            raise ValueError(f"Unknown format: {format}. Available: {list(self.adapters)}")
+        try:
+            parsed = self.adapters[format].parse(data)
+        except ValueError as e:
+            raise ValueError(f"Invalid {format} data: {e}")
+        batch = list(_group(parsed, {}).values())
+        _group(batch, self.streams)
+        return batch
 
-        adapter = self.adapters[format]
-        is_valid, error = adapter.validate(data)
-        if not is_valid:
-            raise ValueError(f"Invalid {format} data: {error}")
+    def get_series(self, metric_name: str) -> List[MetricStream]:
+        return [s for s in self.streams.values() if s.name == metric_name]
 
-        streams = adapter.parse(data)
-        for stream in streams:
-            if stream.name not in self.streams:
-                self.streams[stream.name] = stream
-            else:
-                for point in stream.points:
-                    self.streams[stream.name].add_point(point)
-
-        return streams
-
-    def get_stream(self, metric_name: str) -> Optional[MetricStream]:
-        """Retrieve a metric stream by name."""
-        return self.streams.get(metric_name)
+    def get_stream(self, metric_name: str, labels: Optional[Dict[str, str]] = None) -> Optional[MetricStream]:
+        """The one series matching. Raises if several do, so sources are never silently mixed."""
+        found = [s for s in self.get_series(metric_name) if (labels or {}).items() <= s.labels.items()]
+        if len(found) > 1:
+            raise ValueError(f"{len(found)} series match {metric_name}; pass labels to pick one")
+        return found[0] if found else None
 
     def get_all_streams(self) -> List[MetricStream]:
-        """Get all ingested metric streams."""
         return list(self.streams.values())
 
     def get_latest_values(self) -> Dict[str, float]:
-        """Get latest value for each metric."""
-        return {name: stream.latest().value for name, stream in self.streams.items() if stream.latest()}
+        return {key: s.latest().value for key, s in self.streams.items()}
 
-    def filter_by_time_range(
-        self, start_ts: float, end_ts: float
-    ) -> List[MetricStream]:
-        """Filter all streams to a time range."""
+    def filter_by_time_range(self, start_ts: float, end_ts: float) -> List[MetricStream]:
         filtered = []
-        for stream in self.streams.values():
-            filtered_points = [
-                p for p in stream.points if start_ts <= p.timestamp <= end_ts
-            ]
-            if filtered_points:
-                filtered_stream = MetricStream(
-                    name=stream.name,
-                    metric_type=stream.metric_type,
-                    unit=stream.unit,
-                )
-                filtered_stream.points = filtered_points
-                filtered.append(filtered_stream)
+        for s in self.streams.values():
+            points = [p for p in s.points if start_ts <= p.timestamp <= end_ts]
+            if points:
+                filtered.append(MetricStream(s.name, points, s.metric_type, s.unit, s.labels))
         return filtered
 
 
 class MetricMapper:
-    """Maps ingested metrics to Governor boundary signals."""
+    """Maps metrics to boundaries. A boundary takes exactly one metric."""
 
     def __init__(self):
         self.mappings: Dict[str, Dict[str, Any]] = {}
 
-    def register_mapping(
-        self,
-        metric_name: str,
-        boundary_id: str,
-        aggregation: str = "max",
-        threshold: Optional[float] = None,
-    ) -> None:
-        """
-        Register a metric → boundary mapping.
+    def register_mapping(self, metric_name: str, boundary_id: str, aggregation: str = "max",
+                         threshold: Optional[float] = None) -> None:
+        if aggregation not in AGGREGATIONS:
+            raise ValueError(f"aggregation must be one of {AGGREGATIONS}")
+        if threshold is not None:
+            _require_finite(threshold, "threshold")
+        if any(m["boundary_id"] == boundary_id and name != metric_name for name, m in self.mappings.items()):
+            raise ValueError(f"boundary {boundary_id} is already fed by another metric")
+        self.mappings[metric_name] = {"boundary_id": boundary_id, "aggregation": aggregation, "threshold": threshold}
 
-        Args:
-            metric_name: Name of ingested metric
-            boundary_id: Governor boundary ID to signal
-            aggregation: How to aggregate points ('max', 'mean', 'p95', etc.)
-            threshold: Optional threshold for triggering tightening signal
-        """
-        self.mappings[metric_name] = {
-            "boundary_id": boundary_id,
-            "aggregation": aggregation,
-            "threshold": threshold,
-        }
+    @staticmethod
+    def _aggregate(points: List[MetricPoint], how: str) -> float:
+        values = [p.value for p in points]
+        if how == "max":
+            return max(values)
+        if how == "min":
+            return min(values)
+        if how == "mean":
+            return sum(values) / len(values)
+        if how == "p95":
+            return sorted(values)[math.ceil(len(values) * 0.95) - 1]
+        return values[-1]
 
-    def map_streams_to_signals(
-        self, streams: List[MetricStream]
-    ) -> Dict[str, Tuple[float, bool]]:
-        """
-        Map metric streams to boundary signals.
-
-        Returns:
-            {boundary_id: (aggregated_value, should_tighten)}
-        """
-        signals = {}
-
+    def _worst_series(self, streams: List[MetricStream]) -> Dict[str, Tuple[float, MetricStream]]:
+        worst: Dict[str, Tuple[float, MetricStream]] = {}
         for stream in streams:
-            if stream.name not in self.mappings:
+            mapping = self.mappings.get(stream.name)
+            if not mapping or not stream.points:
                 continue
-
-            mapping = self.mappings[stream.name]
+            value = self._aggregate(stream.points, mapping["aggregation"])
             boundary_id = mapping["boundary_id"]
-            aggregation = mapping["aggregation"]
-            threshold = mapping["threshold"]
+            if boundary_id not in worst or value > worst[boundary_id][0]:
+                worst[boundary_id] = (value, stream)
+        return worst
 
-            if not stream.points:
-                continue
-
-            values = [p.value for p in stream.points]
-            if aggregation == "max":
-                agg_value = max(values)
-            elif aggregation == "mean":
-                agg_value = sum(values) / len(values)
-            elif aggregation == "min":
-                agg_value = min(values)
-            elif aggregation == "p95":
-                sorted_vals = sorted(values)
-                idx = int(len(sorted_vals) * 0.95)
-                agg_value = sorted_vals[idx]
-            else:
-                agg_value = values[-1]
-
-            should_tighten = threshold is not None and agg_value > threshold
-            signals[boundary_id] = (agg_value, should_tighten)
-
+    def map_streams_to_signals(self, streams: List[MetricStream]) -> Dict[str, Tuple[float, bool]]:
+        """{boundary_id: (highest aggregated value of any series, over threshold)}"""
+        signals = {}
+        for boundary_id, (value, stream) in self._worst_series(streams).items():
+            threshold = self.mappings[stream.name]["threshold"]
+            signals[boundary_id] = (value, threshold is not None and value > threshold)
         return signals
+
+    def propose(self, governor, streams: List[MetricStream], *, source: str, factor: float = 0.9,
+                credential: Optional[str] = None) -> Dict[str, dict]:
+        """Ask the governor to tighten each breached boundary. Pass one batch from ingest(), not all history.
+
+        Sending the same batch again is reported as a duplicate and changes nothing.
+        """
+        breaches = []
+        for boundary_id, (value, stream) in self._worst_series(streams).items():
+            threshold = self.mappings[stream.name]["threshold"]
+            if threshold is None or value <= threshold:
+                continue
+            governor.boundary_status(boundary_id)  # an unknown boundary raises before anything changes
+            breaches.append((boundary_id, value, threshold, stream))
+
+        results = {}
+        for boundary_id, value, threshold, stream in breaches:
+            newest = stream.latest().timestamp
+            identity = json.dumps([source, boundary_id, stream.name, newest])
+            results[boundary_id] = governor.propose_tightening(
+                boundary_id, source=source, factor=factor, credential=credential,
+                reason=f"{stream.name} at {value:g} is over {threshold:g}"[:500],
+                evidence={"series": stream.series_id[:1000], "value": value,
+                          "threshold": threshold, "timestamp": newest},
+                idempotency_key="telemetry:" + hashlib.sha256(identity.encode()).hexdigest()[:32])
+        return results

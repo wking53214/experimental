@@ -6,7 +6,8 @@ Validates adapters, metric mapping, and integration with Governor signals.
 
 import pytest
 import json
-from datetime import datetime
+import math
+from src.governance.governor import Governor
 from src.governance.telemetry import (
     MetricPoint,
     MetricStream,
@@ -34,16 +35,10 @@ class TestMetricPoint:
         assert point.labels["job"] == "api"
         assert point.source == "prometheus"
 
-    def test_metric_point_repr(self):
-        """MetricPoint has readable string representation."""
-        point = MetricPoint(
-            timestamp=1699000000.0,
-            value=45.2,
-            source="prometheus",
-        )
-        repr_str = repr(point)
-        assert "1699000000" in repr_str
-        assert "45.2" in repr_str
+    def test_metric_point_rejects_non_finite(self):
+        for bad in (math.nan, math.inf, True, "45"):
+            with pytest.raises(ValueError):
+                MetricPoint(timestamp=1.0, value=bad)
 
 
 class TestMetricStream:
@@ -473,8 +468,7 @@ class TestMetricMapper:
 
         signals = mapper.map_streams_to_signals([stream])
 
-        # P95 of 0-99 should be around 95
-        assert signals["response_slo"][0] == pytest.approx(95.0, abs=1.0)
+        assert signals["response_slo"][0] == 94.0
 
     def test_mapper_no_threshold_means_no_tighten_signal(self):
         """Without threshold, should_tighten is always False."""
@@ -599,3 +593,106 @@ requests_per_sec{instance="prod-1"} 1200.5 1699000000000
         assert signals["cpu_boundary"][1] is False
         assert signals["memory_boundary"][1] is False
         assert signals["disk_boundary"][1] is False
+
+
+class TestBadDataIsRejected:
+    @pytest.mark.parametrize("data, fmt", [
+        ("cpu nan 1\ncpu 99 2", "prometheus"),
+        ("cpu +Inf 1", "prometheus"),
+        ("not valid prometheus", "prometheus"),
+        ('cpu{a=unquoted} 1 1', "prometheus"),
+        ("# only a comment", "prometheus"),
+        ("timestamp,metric_name,value\n1,cpu,", "csv"),
+        ("timestamp,metric_name,value\n1,cpu,nan", "csv"),
+        ("timestamp,metric_name,value\n1,cpu", "csv"),
+        ("timestamp,metric_name,value\n1,cpu,1,extra", "csv"),
+        ("metric_name,value\ncpu,1", "csv"),
+        ({"metrics": [{"name": "cpu", "points": [{"timestamp": 1, "value": "9"}]}]}, "json"),
+        ({"metrics": [{"name": "cpu", "points": [{"value": 1}]}]}, "json"),
+        ({"metrics": ["cpu"]}, "json"),
+    ])
+    def test_whole_batch_rejected_and_nothing_kept(self, data, fmt):
+        ingestor = TelemetryIngestor()
+        with pytest.raises(ValueError, match="Invalid"):
+            ingestor.ingest(data, format=fmt)
+        assert ingestor.get_all_streams() == []
+
+
+class TestSeriesStaySeparate:
+    def test_comma_brace_and_quote_inside_label(self):
+        streams = TelemetryIngestor().ingest('m{a="x,y}",b="say \\"hi\\""} 1 1000', format="prometheus")
+        assert streams[0].labels == {"a": "x,y}", "b": 'say "hi"'}
+
+    def test_each_label_set_is_its_own_series(self):
+        ingestor = TelemetryIngestor()
+        ingestor.ingest('cpu{host="a"} 10 1000\ncpu{host="b"} 90 1000', format="prometheus")
+        assert len(ingestor.get_series("cpu")) == 2
+        assert ingestor.get_stream("cpu", {"host": "b"}).latest().value == 90
+        with pytest.raises(ValueError, match="pass labels"):
+            ingestor.get_stream("cpu")
+
+    def test_worst_series_is_not_averaged_away(self):
+        ingestor = TelemetryIngestor()
+        batch = ingestor.ingest('cpu{host="a"} 10 1000\ncpu{host="b"} 90 1000', format="prometheus")
+        mapper = MetricMapper()
+        mapper.register_mapping("cpu", "cpu_limit", aggregation="mean", threshold=80)
+        assert mapper.map_streams_to_signals(batch) == {"cpu_limit": (90.0, True)}
+
+    def test_returned_batch_does_not_grow_later(self):
+        ingestor = TelemetryIngestor()
+        first = ingestor.ingest("cpu 1 1000", format="prometheus")
+        ingestor.ingest("cpu 2 2000", format="prometheus")
+        assert len(first[0].points) == 1
+        assert len(ingestor.get_stream("cpu").points) == 2
+
+    def test_bad_mappings_are_rejected(self):
+        mapper = MetricMapper()
+        mapper.register_mapping("cpu", "limit", threshold=80)
+        for kwargs in ({"metric_name": "mem", "boundary_id": "limit"},
+                       {"metric_name": "mem", "boundary_id": "m", "aggregation": "median"},
+                       {"metric_name": "mem", "boundary_id": "m", "threshold": math.nan}):
+            with pytest.raises(ValueError):
+                mapper.register_mapping(**kwargs)
+
+
+class TestProposeToGovernor:
+    @pytest.fixture
+    def setup(self, tmp_path):
+        governor = Governor(store_path=str(tmp_path))
+        governor.boundaries.create_boundary("cpu_limit", "cpu", 100)
+        mapper = MetricMapper()
+        mapper.register_mapping("cpu", "cpu_limit", threshold=80)
+        return governor, mapper, TelemetryIngestor()
+
+    def limit(self, governor):
+        return governor.boundary_status("cpu_limit")["limit"]
+
+    def test_breach_tightens_once_even_if_resent(self, setup):
+        governor, mapper, ingestor = setup
+        batch = ingestor.ingest("cpu 95 1000", format="prometheus")
+        first = mapper.propose(governor, batch, source="telemetry")
+        again = mapper.propose(governor, batch, source="telemetry")
+        assert first["cpu_limit"]["status"] == "applied"
+        assert again["cpu_limit"]["duplicate"] is True
+        assert self.limit(governor) == pytest.approx(90)
+
+    def test_quiet_batch_changes_nothing(self, setup):
+        governor, mapper, ingestor = setup
+        batch = ingestor.ingest("cpu 10 1000", format="prometheus")
+        assert mapper.propose(governor, batch, source="telemetry") == {}
+        assert self.limit(governor) == 100
+
+    def test_factor_cannot_raise_a_limit(self, setup):
+        governor, mapper, ingestor = setup
+        batch = ingestor.ingest("cpu 95 1000", format="prometheus")
+        with pytest.raises(ValueError):
+            mapper.propose(governor, batch, source="telemetry", factor=1.5)
+        assert self.limit(governor) == 100
+
+    def test_unknown_boundary_changes_nothing(self, setup):
+        governor, mapper, ingestor = setup
+        mapper.register_mapping("mem", "no_such_limit", threshold=1)
+        batch = ingestor.ingest("cpu 95 1000\nmem 95 1000", format="prometheus")
+        with pytest.raises(KeyError):
+            mapper.propose(governor, batch, source="telemetry")
+        assert self.limit(governor) == 100
