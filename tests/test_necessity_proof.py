@@ -32,7 +32,7 @@ class TestNecessityOfSemanticLayer:
         """With semantic layer: expected violations are filtered."""
         governor = Governor(
             store_path=f"/tmp/test_necessity_semantic_v2_{int(time.time()*1000)}",
-            use_semantic=True,
+            use_semantic=True, unverified_operators=True,
         )
         governor.boundaries.create_boundary(
             boundary_id="cpu_limit", resource_or_action="cpu_percent", initial_limit=80,
@@ -41,7 +41,7 @@ class TestNecessityOfSemanticLayer:
             pattern_id="cpu_pattern", boundary_id="cpu_limit",
             violation_threshold=3, time_window_seconds=30,
         )
-        governor.classifier.register_expected_pattern(
+        governor.register_expected_pattern(operator_id="test-operator", pattern=
             ExpectedLoadPattern(
                 pattern_id="migration",
                 boundary_id="cpu_limit",

@@ -55,11 +55,16 @@ class TestT4ExpectedLoadSpoofing:
             g.execute_against_boundary("api", value)
         return g.detect_and_propose_adaptation("api")
 
-    def test_default_is_open_to_a_spoofed_pattern(self, tmp_path):
-        """Documents the hole: with default settings anyone who can call the classifier can
-        excuse their own attack."""
+    def test_default_ignores_a_spoofed_pattern(self, tmp_path):
         g = make(tmp_path)
         g.classifier.register_expected_pattern(pattern())  # attacker, no credential
+        assert "p1" in g.classifier.unapproved
+        assert self._violations_then_propose(g) is not None, "attack must still count"
+
+    def test_strict_patterns_off_is_open_to_a_spoofed_pattern(self, tmp_path):
+        """What opting out costs: anyone who can call the classifier can excuse their own attack."""
+        g = make(tmp_path, strict_patterns=False)
+        g.classifier.register_expected_pattern(pattern())
         assert self._violations_then_propose(g) is None, "attack was excused"
 
     def test_strict_patterns_ignore_a_direct_registration(self, tmp_path):

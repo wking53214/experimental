@@ -66,7 +66,7 @@ class TestCascadingTightening:
 class TestFalsePositiveResistance:
     @pytest.fixture
     def governor(self):
-        return Governor(store_path="/tmp/test_false_positives", use_semantic=True)
+        return Governor(store_path="/tmp/test_false_positives", use_semantic=True, unverified_operators=True)
 
     def test_semantic_layer_filters_expected_violations_at_scale(self, governor):
         from src.governance.workload import ExpectedLoadPattern, WorkloadType
@@ -74,7 +74,7 @@ class TestFalsePositiveResistance:
         gov.boundaries.create_boundary("api_latency", "latency_ms", 500)
         gov.patterns.create_pattern("api_pattern", "api_latency", 5, 60)
         for i in range(50):
-            gov.classifier.register_expected_pattern(
+            gov.register_expected_pattern(operator_id="test-operator", pattern=
                 ExpectedLoadPattern(
                     pattern_id=f"expected_{i}",
                     boundary_id="api_latency",
@@ -99,7 +99,7 @@ class TestFalsePositiveResistance:
         gov = governor
         for workload_type in [WorkloadType.BACKUP, WorkloadType.MAINTENANCE, WorkloadType.DEPLOYMENT]:
             for i in range(20):
-                gov.classifier.register_expected_pattern(
+                gov.register_expected_pattern(operator_id="test-operator", pattern=
                     ExpectedLoadPattern(
                         pattern_id=f"{workload_type.value}_{i}",
                         boundary_id="test",

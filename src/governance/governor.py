@@ -37,7 +37,7 @@ class Governor:
                  max_auto_tightenings: Optional[int] = DEFAULT_MAX_AUTO_TIGHTENINGS, clock=time.time,
                  detection: str = "generative", operators: Optional[OperatorRegistry] = None,
                  audit_path: Optional[str] = None, baseline_check_at: Optional[int] = None,
-                 strict_patterns: bool = False, evidence_window: Optional[int] = None,
+                 strict_patterns: bool = True, evidence_window: Optional[int] = None,
                  audit_anchor: Optional[dict] = None, signal_sources: Optional[OperatorRegistry] = None,
                  anchor_store=None, unverified_operators: bool = False,
                  advisory: bool = False, advisory_mute_s: float = 86400.0):
@@ -81,8 +81,9 @@ class Governor:
             time add up to a tightening (on clean 30-metric data: 3 tightenings in 1500 steps).
         strict_patterns: only patterns registered through register_expected_pattern() (an
             authenticated, audited operator action) excuse violations; a pattern registered
-            directly on the classifier is kept but ignored (docs/THREAT_MODEL.md, T4). Off by
-            default, which leaves the classifier open to anyone who can call it.
+            directly on the classifier is kept but ignored (docs/THREAT_MODEL.md, T4). On by
+            default. False honors direct registrations, which leaves the classifier open to
+            anyone who can call it.
         baseline_check_at: with detection='generative', check each boundary's first N observations
             for contamination once (docs/BASELINE_POISONING.md); the result goes to the audit log and,
             if suspicious, to `baseline_reviews` for a person. Off by default.
@@ -718,6 +719,16 @@ class Governor:
             if p.status == ProposalStatus.PENDING_REVIEW
             or (p.status == ProposalStatus.PENDING and p.direction.value in ("loosen", "disable"))
         ]
+
+    def list_holds(self) -> list:
+        """Boundaries whose automatic tightening is paused until an operator acknowledges it.
+        Holds are not proposals, so list_pending_review does not carry them. Cooldown holds are
+        left out: they expire by themselves."""
+        if self.max_auto_tightenings is None:
+            return []
+        return [{"boundary_id": b.boundary_id, "reason": self._tightening_hold(b.boundary_id)}
+                for b in self.boundaries.list_boundaries()
+                if self._auto_tightenings.get(b.boundary_id, 0) >= self.max_auto_tightenings]
 
     def get_evidence_pack(self, proposal_id: str) -> dict:
         proposal = self.proposals.get_proposal(proposal_id)

@@ -44,7 +44,7 @@ Issuing, rotating and revoking the certificates is yours. TLS replaces neither t
 
 ## 4. Register expected-load patterns through an operator, not the classifier (T4)
 
-`Governor(strict_patterns=True)`. Off by default. Without it anyone who can call the classifier registers a pattern that excuses their own traffic.
+On by default (`Governor(strict_patterns=True)`). Do not turn it off: without it anyone who can call the classifier registers a pattern that excuses their own traffic.
 
 ## 5. Choose the trap policy thresholds for the workload, per class
 

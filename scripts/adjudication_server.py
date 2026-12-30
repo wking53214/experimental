@@ -352,7 +352,8 @@ class Handler(BaseHTTPRequestHandler):
                     "created_at": p.created_at,
                     "source": p.notes.get("source"),
                     "evidence": p.notes.get("evidence"),
-                } for p in pending]
+                } for p in pending],
+                "holds": GOV.list_holds(),
             })
         if path.startswith("/proposals/") and path.endswith("/evidence"):
             pid = path[len("/proposals/"):-len("/evidence")].strip("/")

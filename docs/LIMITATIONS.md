@@ -376,4 +376,4 @@ The core governance architecture is sound. The challenge is in making adaptation
 
 **Baseline poisoning (T2)**: measured on 2026-10-08. Contamination of the baseline window weakens every detector tested, including the online-learning generative default, and variance inflation and 40% contamination cannot be detected from the data. The baseline check and robust fit assume roughly Gaussian, stationary data and were not evaluated on real telemetry. See `docs/BASELINE_POISONING.md`.
 
-**Integrated system test (Phase 13)**: 2026-10-08. On real telemetry the detector's false-alarm rate exhausts the circuit breaker on every machine tried; unattended operation is not supported. The evidence-window, fresh-evidence and strict-pattern options exist but are off by default. See `docs/PHASE_13_REPORT.md`.
+**Integrated system test (Phase 13)**: 2026-10-08. On real telemetry the detector's false-alarm rate exhausts the circuit breaker on every machine tried; unattended operation is not supported. The evidence-window and fresh-evidence options exist but are off by default; strict patterns are on by default since 2026-12-30. See `docs/PHASE_13_REPORT.md`.
