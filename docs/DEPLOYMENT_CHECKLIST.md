@@ -11,6 +11,8 @@ For the demo HTTP server, start it with `ADJUDICATION_SECURE_MODE=1`: it refuses
 - a file owned by a different user, `chattr +a` set, the governor's user granted append through a group or a setgid directory; or
 - an append-only object-store bucket or a second host behind the same two calls (`publish`, `latest`).
 
+The first start with an empty anchor file takes the log as it finds it: nothing is stored yet to compare it with. Do that start on a log you trust, and treat an anchor file that is empty or missing later as an incident. If a start is refused and you have established that the log is right (for example, a disk error left an anchor for an entry that was rolled back), pass a trusted anchor as `audit_anchor=`; it is then used instead of the stored ones.
+
 On the same host under the same user it catches nothing. `tests/test_audit_anchor.py` demonstrates both outcomes. Decide the location, write it down, and check it on a schedule (someone should run `verify()` against the anchor from a third place).
 
 ## 2. Choose the transport (T10)

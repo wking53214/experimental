@@ -1,12 +1,12 @@
 """Anchor store (src/governance/anchor.py; docs/THREAT_MODEL.md, T8): the audit log's head is published somewhere
-else after every append, and startup verifies the log against the latest published head. What it catches, what it
+else after every append, and startup verifies the log against every published head. What it catches, what it
 does not, and that it fails closed."""
 import json
 
 import pytest
 
 from src.governance.anchor import AnchorStoreError, FileAnchorStore
-from src.governance.audit_log import AuditIntegrityError, _canonical, _entry_hash, GENESIS
+from src.governance.audit_log import AuditIntegrityError, AuditLog, _canonical, _entry_hash, GENESIS
 from src.governance.governor import Governor
 
 
@@ -108,6 +108,84 @@ class TestAnchorStore:
         with pytest.raises(AuditIntegrityError):
             Governor(store_path=str(tmp_path / "ev"), audit_path=str(tmp_path / "audit.jsonl"),
                      audit_anchor={"length": early["length"], "head": "0" * 64})
+
+
+def forge_limit(entries):
+    for e in entries:
+        if e["kind"] == "boundary_version" and e["payload"].get("limit") == 90.0:
+            e["payload"]["limit"] = 95.0
+
+
+class TestAnAppendedAnchorCannotLaunderAForgedLog:
+    """The store is meant to be append-only. A forger who can append to it adds an anchor that fits the forged log;
+    the anchors already there still contradict it."""
+
+    def test_a_rewritten_log_is_refused_even_with_a_matching_anchor_appended(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+        rewrite(g.audit.path, forge_limit)
+        store.publish(AuditLog(g.audit.path).anchor())
+        with pytest.raises(AuditIntegrityError, match="differs from the anchored history"):
+            make(tmp_path)
+
+    def test_a_truncated_log_is_refused_even_with_a_matching_anchor_appended(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+        lines = [l for l in open(g.audit.path) if l.strip()]
+        with open(g.audit.path, "w") as f:
+            f.write("".join(lines[:-2]))
+        store.publish(AuditLog(g.audit.path).anchor())
+        with pytest.raises(AuditIntegrityError, match="the anchor was taken at"):
+            make(tmp_path)
+
+    def test_a_deleted_log_is_refused_even_with_an_empty_anchor_appended(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+        (tmp_path / "audit.jsonl").unlink()
+        store.publish({"length": 0, "head": GENESIS})
+        with pytest.raises(AuditIntegrityError):
+            make(tmp_path)
+
+    def test_a_refused_start_publishes_nothing(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+        rewrite(g.audit.path, forge_limit)
+        before = open(store.path).read()
+        for _ in range(2):
+            with pytest.raises(AuditIntegrityError):
+                make(tmp_path)
+        assert open(store.path).read() == before
+
+    def test_an_honest_log_still_starts_after_many_restarts(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+        for _ in range(4):
+            g, _ = make(tmp_path)
+            assert g.boundary_status("b")["limit"] == 90.0
+
+    def test_a_damaged_line_further_up_is_skipped_and_the_rest_still_count(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+        lines = open(store.path).read().splitlines(keepends=True)
+        with open(store.path, "w") as f:
+            f.write("".join([lines[0], "{cut short\n"] + lines[1:]))
+        make(tmp_path)
+        rewrite(g.audit.path, forge_limit)
+        with pytest.raises(AuditIntegrityError):
+            make(tmp_path)
+
+    def test_a_store_without_history_is_checked_against_its_latest_anchor(self, tmp_path):
+        g, store = make(tmp_path)
+        work(g)
+
+        class LatestOnly:
+            publish, latest = staticmethod(store.publish), staticmethod(store.latest)
+
+        kw = dict(store_path=str(tmp_path / "ev"), audit_path=str(tmp_path / "audit.jsonl"), anchor_store=LatestOnly())
+        assert Governor(**kw).boundary_status("b")["limit"] == 90.0
+        rewrite(g.audit.path, forge_limit)
+        with pytest.raises(AuditIntegrityError):
+            Governor(**kw)
 
 
 class TestFailClosed:

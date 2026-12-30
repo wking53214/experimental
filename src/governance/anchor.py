@@ -7,7 +7,13 @@ cannot rewrite. This module gives the governor the two calls it needs and one im
 
     store.publish(anchor)   after every audit append (fail closed: if the anchor cannot be stored, the append fails
                             and the change it records does not happen)
-    store.latest()          at startup; the log must still contain that history or the governor refuses to start
+    store.history()         at startup, every anchor ever stored, oldest first; the log must still contain all of them
+                            or the governor refuses to start
+    store.latest()          the newest anchor. A store without history() is checked against this one alone, so whoever
+                            can append to it can make a rewritten log look right again
+
+Checking every anchor is what makes append-only storage count. A forger who may append can always add an anchor that
+fits the forged log, but cannot remove the earlier ones that contradict it.
 
 FileAnchorStore writes one JSON line per anchor to a file opened in append mode. What the file gives you depends on
 where you put it. On the governor's own host, under the governor's own user, it gives nothing: whoever rewrites the
@@ -48,18 +54,33 @@ class FileAnchorStore:
             raise AnchorStoreError(f"cannot store the audit anchor at {self.path}: {e}") from e
 
     def latest(self) -> Optional[dict]:
-        """The most recent anchor, or None if none was ever stored. A store that exists but cannot be read is an
-        error, not an absence: starting without the anchor would silently drop the check."""
+        """The most recent anchor, or None if none was ever stored."""
+        anchors = self.history()
+        return anchors[-1] if anchors else None
+
+    def history(self) -> list:
+        """Every stored anchor, oldest first. A store that exists but cannot be read is an error, not an absence:
+        starting without the anchor would silently drop the check. So is a damaged last line. A damaged line further
+        up (a write cut short by a full disk) is skipped: it proves nothing, and every other anchor still counts."""
         if not os.path.exists(self.path):
-            return None
+            return []
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
+            with open(self.path, "r", encoding="utf-8", errors="replace") as f:
                 lines = [l for l in f.read().split("\n") if l.strip()]
-            if not lines:
-                return None
-            last = json.loads(lines[-1])
-            if not isinstance(last.get("length"), int) or not isinstance(last.get("head"), str):
-                raise AnchorStoreError("the latest anchor is malformed")
-            return {"length": last["length"], "head": last["head"]}
-        except (OSError, ValueError) as e:
+        except OSError as e:
             raise AnchorStoreError(f"cannot read the audit anchor at {self.path}: {e}") from e
+        anchors = [_parse(l) for l in lines]
+        if anchors and anchors[-1] is None:
+            raise AnchorStoreError(f"cannot read the audit anchor at {self.path}: the latest anchor is malformed")
+        return [a for a in anchors if a is not None]
+
+
+def _parse(line: str) -> Optional[dict]:
+    """One stored line as an anchor, or None if it is not one."""
+    try:
+        raw = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("length"), int) or not isinstance(raw.get("head"), str):
+        return None
+    return {"length": raw["length"], "head": raw["head"]}
