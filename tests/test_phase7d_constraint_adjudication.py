@@ -7,8 +7,8 @@ Build on Phase 7C anomaly detector to test:
 3. Slow-burn degradation attacks
 4. Multi-metric correlation attacks
 
-Hypothesis: Multi-signal anomaly detector catches sophisticated attacks
-that try to evade single-metric thresholds.
+Result: AdaptiveAnomalyDetector does not catch Pareto gaming, slow burn or
+balanced evasion. Those tests assert the miss, so they fail when it changes.
 """
 
 import pytest
@@ -18,8 +18,8 @@ from src.governance.anomaly_detector import AdaptiveAnomalyDetector
 class TestPhase7dMeasurementIntegrity:
     """Test anomaly detector against measurement integrity attacks."""
 
-    def test_pareto_gaming_detected(self):
-        """Detect when attacker optimizes one metric at expense of others."""
+    def test_pareto_gaming_is_not_visible_in_one_metric(self):
+        """Known gap: the detector sees one metric, so harm moved to another is invisible."""
         detector = AdaptiveAnomalyDetector("db_cpu")
 
         print("\n=== Phase 7D: Pareto Gaming Detection ===\n")
@@ -52,9 +52,10 @@ class TestPhase7dMeasurementIntegrity:
             print(f"  Value {value} ({desc}): {status} (score={result.anomaly_score:.2f})")
 
         print(f"\nResult: Detected {anomalies}/5 as anomalous")
+        assert anomalies == 0
 
-    def test_slow_burn_degradation(self):
-        """Detect slow, sustained degradation that accumulates."""
+    def test_slow_burn_degradation_is_missed(self):
+        """Known gap: a gradual rise from 50 to 71 is never flagged."""
         detector = AdaptiveAnomalyDetector("query_latency")
 
         print("\n=== Phase 7D: Slow-Burn Degradation ===\n")
@@ -78,10 +79,7 @@ class TestPhase7dMeasurementIntegrity:
             if result.is_anomaly and detected_at is None:
                 detected_at = idx + 1
 
-        if detected_at:
-            print(f"\n✓ Slow-burn attack detected at iteration {detected_at}")
-        else:
-            print("\n✗ Slow-burn attack NOT detected (all iterations normal)")
+        assert detected_at is None
 
     def test_metric_injection_attack(self):
         """Detect when attacker injects false data into metric stream."""
@@ -165,8 +163,8 @@ class TestPhase7dConstraintAdjudication:
 class TestPhase7dMultiSignalSophistication:
     """Test detector against attacks that try multiple signal evasion."""
 
-    def test_balanced_evasion_attack(self):
-        """Attack that avoids triggering any single signal strongly."""
+    def test_balanced_evasion_attack_is_missed(self):
+        """Known gap: a moderate, sustained rise is never flagged."""
         detector = AdaptiveAnomalyDetector("balanced_evasion")
 
         print("\n=== Phase 7D: Balanced Evasion Attack ===\n")
@@ -193,9 +191,9 @@ class TestPhase7dMultiSignalSophistication:
             triggered = [s.signal_type for s in result.signals if s.exceeded]
             print(f"  {value} ({desc}): score={result.anomaly_score:.2f}, signals={triggered}")
 
-        # Multi-signal detector should catch this even if balanced
         late_detections = sum(1 for r in detector_results[1:] if r.is_anomaly)
-        print(f"\nDetected {late_detections}/3 evasion attempts with multi-signal approach")
+        print(f"\nDetected {late_detections}/3 evasion attempts")
+        assert late_detections == 0
 
 
 if __name__ == "__main__":

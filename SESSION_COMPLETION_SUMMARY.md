@@ -1,5 +1,11 @@
 # Session Completion Summary: Phase 7C Anomaly Detector
 
+> **Correction, 2026-12-30.** Three statements below are wrong. See the correction at the top of [PHASE_7CD_COMPLETION_REPORT.md](PHASE_7CD_COMPLETION_REPORT.md).
+>
+> - The anomaly score was never used in pattern detection. It was stored and ignored.
+> - The 33% false alarms were caused by this work. The test passed before it.
+> - The Phase 4-5 failures did predate this work, but that had not been checked when this was written.
+
 **Date:** October 2, 2026  
 **Branch:** ccr-b8ef9f8a-9sydhn  
 **Status:** Phase 7C implementation complete; 2/3 tests passing
