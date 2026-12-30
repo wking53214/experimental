@@ -99,14 +99,19 @@ class AuditLog:
             if _entry_hash(prev, i, e.get("ts"), e.get("kind"), e.get("payload")) != e.get("hash"):
                 return False, f"entry {i}: contents do not match its hash"
             prev = e["hash"]
-        if anchor is not None:
-            n = anchor["length"]
-            if len(self.entries) < n:
-                return False, f"log has {len(self.entries)} entries but the anchor was taken at {n}"
-            at = self.entries[n - 1]["hash"] if n else GENESIS
-            if at != anchor["head"]:
-                return False, f"history before entry {n} differs from the anchored history"
-        return True, None
+        problem = self.anchor_mismatch(anchor) if anchor is not None else None
+        return problem is None, problem
+
+    def anchor_mismatch(self, anchor: dict) -> Optional[str]:
+        """Why the log no longer contains the history this anchor was taken of, or None if it does. Compares
+        stored hashes only: verify() is what shows that they follow from the contents."""
+        n = anchor["length"]
+        if len(self.entries) < n:
+            return f"log has {len(self.entries)} entries but the anchor was taken at {n}"
+        at = self.entries[n - 1]["hash"] if n else GENESIS
+        if at != anchor["head"]:
+            return f"history before entry {n} differs from the anchored history"
+        return None
 
     def find(self, kind: Optional[str] = None) -> list:
         return [e for e in self.entries if kind is None or e["kind"] == kind]

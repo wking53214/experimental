@@ -71,11 +71,11 @@ class Governor:
             request_loosening; without one, the source name is a claim (docs/INTEGRATION.md).
         audit_anchor: a value from audit_anchor() stored earlier; startup fails if the log's history
             no longer matches it (catches truncation and full rewrites).
-        anchor_store: an object with publish(anchor) and latest() (src/governance/anchor.py). Every audit
-            append publishes the new head to it (fail closed: an append that cannot be anchored fails and
-            the change it records does not happen), and at startup the log is verified against its latest
-            anchor unless audit_anchor is given explicitly. The store only helps if it lives where this
-            process cannot rewrite it; see the module docstring.
+        anchor_store: an object with publish(anchor), latest() and history() (src/governance/anchor.py). Every
+            audit append publishes the new head to it (fail closed: an append that cannot be anchored fails and
+            the change it records does not happen), and at startup the log is verified against every anchor
+            in it (the latest one alone if it has no history()) unless audit_anchor is given explicitly.
+            The store only helps if it lives where this process cannot rewrite it; see the module docstring.
         evidence_window: only violations among the boundary's most recent N executions count toward
             a tightening. Without it evidence never expires, so a few false alarms spread over a long
             time add up to a tightening (on clean 30-metric data: 3 tightenings in 1500 steps).
@@ -152,11 +152,14 @@ class Governor:
         self._signal_context: Optional[dict] = None
         self.signals = SignalInterface(self, signal_sources)
         self.anchor_store = anchor_store
+        anchors = [] if audit_anchor is None else [audit_anchor]
         if anchor_store is not None and audit_anchor is None:
-            audit_anchor = anchor_store.latest()
+            # Every anchor, not only the newest: whoever can append to the store can add one that fits a forged log.
+            history = getattr(anchor_store, "history", None)
+            anchors = history() if history is not None else [a for a in [anchor_store.latest()] if a is not None]
         if self.audit.entries:
-            self._restore(audit_anchor)
-        elif audit_anchor is not None and audit_anchor.get("length"):
+            self._restore(anchors)
+        elif any(a.get("length") for a in anchors):
             raise AuditIntegrityError("an anchor was given but the audit log is empty")
         if anchor_store is not None:
             self.audit.on_append = anchor_store.publish
@@ -172,12 +175,14 @@ class Governor:
             payload = {**payload, **{k: v for k, v in self._signal_context.items() if v is not None}}
         self.audit.append(kind, payload)
 
-    def _restore(self, anchor: Optional[dict]) -> None:
+    def _restore(self, anchors: list) -> None:
         """Rebuild durable state from the audit log. The log is verified first; any replayed step that
         would raise a limit without a recorded grant aborts startup."""
         from .authority import AuthorizationDecision
-        ok, problem = self.audit.verify(anchor)
-        if not ok:
+        ok, problem = self.audit.verify()
+        if ok:
+            problem = next((p for p in map(self.audit.anchor_mismatch, anchors) if p), None)
+        if problem:
             raise AuditIntegrityError(f"audit log failed verification at startup: {problem}")
         versions = 0
         try:
