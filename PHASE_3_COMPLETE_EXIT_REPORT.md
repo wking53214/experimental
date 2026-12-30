@@ -1,5 +1,8 @@
 # Phase 3 Complete: Adversarial Testing & Stress Validation - Exit Report
 
+> **Correction (December 30, 2026):** statements below that the adaptive adversary is contained or converges
+> within 10 or 11 iterations are **not supported**. See [PHASE_3_1_EXIT_REPORT](PHASE_3_1_EXIT_REPORT.md).
+
 **Date:** October 2, 2026  
 **Status:** ✅ COMPLETE  
 **Key Achievement:** Defense proven robust against adaptive intelligent adversaries at scale
