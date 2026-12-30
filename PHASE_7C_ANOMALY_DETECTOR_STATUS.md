@@ -1,5 +1,7 @@
 # Phase 7C: Anomaly Detector Implementation - Status Report
 
+> **Correction, 2026-12-30.** The 33% false-alarm failure described below was caused by the changes this report covers: the test passed before them. It is not an inherent limitation. Phase 9 later fixed it. The detector's score also did not affect any Governor decision.
+
 **Date:** October 2, 2026  
 **Status:** ✅ FUNCTIONAL (2/3 tests passing)  
 **Branch:** ccr-b8ef9f8a-9sydhn

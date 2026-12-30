@@ -1,5 +1,15 @@
 # Phase 7C-D Completion Report
 
+> **Correction, 2026-12-30.** This report overstates its results. The text below is kept as written; where it disagrees with this note, this note is right.
+>
+> - **The Phase 7B gap was not solved.** The detector caught 3 of 3 spikes in its own unit test, but the Phase 7B run under workload noise still detected 0 attacks.
+> - **The detector did not drive any decision.** The Governor stored its score and then ignored it. The count added to pattern detection read a field that violation records do not have, and was never used.
+> - **The 33% false alarms were a regression from this work, not a test limitation.** `test_anomaly_detector_legitimate_load_immunity` passed before these changes. Phase 9 later fixed it.
+> - **The sophisticated attacks were mostly not caught.** Pareto gaming: 0 of 5. Balanced evasion: 0 of 3. Slow burn was detected at iteration 6 then; after the Phase 9 detector changes it is not detected.
+> - **Three of the five Phase 7D tests could not fail**, because they had no assertions.
+> - **Of the 9 failing tests, 8 predated this work** (Phase 4-5). The ninth was the regression above.
+> - **"Ready for deployment" and "Production Readiness: High" had no support.**
+
 **Date:** October 2, 2026 (Session 2)  
 **Branch:** ccr-b8ef9f8a-9sydhn  
 **Status:** ✅ Phase 7C-D Implementation Complete
