@@ -1,4 +1,7 @@
 # Comprehensive Testing Report: Phases 3-6
+
+> **Correction (December 30, 2026):** statements below that the adaptive adversary is contained or converges
+> within 10 or 11 iterations are **not supported**. See [PHASE_3_1_EXIT_REPORT](PHASE_3_1_EXIT_REPORT.md).
 ## Adversarial Testing, Scale Validation, Long-Term Stability, and Semantic Robustness
 
 **Date:** October 2, 2026  
