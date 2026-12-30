@@ -37,7 +37,7 @@ class Governor:
                  max_auto_tightenings: Optional[int] = DEFAULT_MAX_AUTO_TIGHTENINGS, clock=time.time,
                  detection: str = "generative", operators: Optional[OperatorRegistry] = None,
                  audit_path: Optional[str] = None, baseline_check_at: Optional[int] = None,
-                 strict_patterns: bool = False, evidence_window: Optional[int] = None,
+                 strict_patterns: bool = True, evidence_window: Optional[int] = None,
                  audit_anchor: Optional[dict] = None, signal_sources: Optional[OperatorRegistry] = None,
                  anchor_store=None, unverified_operators: bool = False,
                  advisory: bool = False, advisory_mute_s: float = 86400.0):
@@ -81,8 +81,9 @@ class Governor:
             time add up to a tightening (on clean 30-metric data: 3 tightenings in 1500 steps).
         strict_patterns: only patterns registered through register_expected_pattern() (an
             authenticated, audited operator action) excuse violations; a pattern registered
-            directly on the classifier is kept but ignored (docs/THREAT_MODEL.md, T4). Off by
-            default, which leaves the classifier open to anyone who can call it.
+            directly on the classifier is kept but ignored (docs/THREAT_MODEL.md, T4). On by
+            default. False honors direct registrations, which leaves the classifier open to
+            anyone who can call it.
         baseline_check_at: with detection='generative', check each boundary's first N observations
             for contamination once (docs/BASELINE_POISONING.md); the result goes to the audit log and,
             if suspicious, to `baseline_reviews` for a person. Off by default.

@@ -36,7 +36,7 @@ Meaning: with the current detector, the system cannot run unattended on real man
 
 - **Demonstrated:** with default settings, anyone who can call the classifier registers a pattern covering their own attack values and the violations are excused; no tightening is proposed.
 - **Fix:** `Governor(strict_patterns=True)` makes only patterns registered through `Governor.register_expected_pattern(pattern, operator_id, credential)` count. That call authenticates against the operator registry (when one exists) and writes an audit record with the operator and rationale. A pattern registered directly on the classifier is kept but ignored and listed in `classifier.unapproved`.
-- **Left open:** `strict_patterns` is off by default because many existing tests register patterns directly. In the default configuration T4 is still open.
+- **Left open:** `strict_patterns` is off by default because many existing tests register patterns directly. In the default configuration T4 is still open. **Update 2026-12-30:** `strict_patterns` is now on by default; the tests that registered patterns directly now register them as an operator.
 
 ### 5. The controls compose
 
@@ -45,6 +45,6 @@ With the operator registry and audit log on: a flood is stopped at the breaker c
 ## Remaining issues
 
 1. **The detector's real-data false-alarm rate (2% to 12%) makes unattended operation impossible.** This is the dominant open problem, and the soak is a ready-made yardstick for it: success is fewer unjustified tightenings, not just a lower alarm count.
-2. Evidence window and fresh evidence off by default (finding 2); `strict_patterns` off by default (finding 4).
+2. Evidence window and fresh evidence off by default (finding 2); `strict_patterns` off by default (finding 4; turned on by default 2026-12-30).
 3. The soak does not include the true anomalies' effect: tightenings that follow real anomalies would be justified, and almost none occurred in the window, so the breaker is spent on noise before an attack arrives. A real attack during a held period is not tightened further; an operator has to act.
 4. Single boundary per run; one set of 12 machines; the 8,000-step test window is a prefix of each machine's test segment.

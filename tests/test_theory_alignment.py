@@ -135,19 +135,20 @@ class TestInterpretationLayer:
         from src.governance.workload import ExpectedLoadPattern, WorkloadType
         return ExpectedLoadPattern(
             pattern_id="nightly-batch", boundary_id="cpu", resource_or_action="cpu",
-            workload_type=WorkloadType.BATCH_JOB, description="nightly batch at 80% cpu",
-            expected_value_range=(75, 85), expected_duration_seconds=3600,
+            workload_type=WorkloadType.BATCH_JOB, description="nightly batch at 120% of the cpu limit",
+            expected_value_range=(110, 130), expected_duration_seconds=3600,
             schedule="nightly", severity="low",
         )
 
     def test_expected_load_does_not_trigger_tightening(self, semantic):
-        semantic.classifier.register_expected_pattern(self._expected_load())
+        semantic.register_expected_pattern(self._expected_load(), "test-operator")
         for _ in range(5):
-            semantic.execute_against_boundary("cpu", 80)
+            _, violation = semantic.execute_against_boundary("cpu", 120)
+            assert violation, "the expected load must actually exceed the limit"
         assert semantic.detect_and_propose_adaptation("cpu") is None
 
     def test_unexplained_violations_still_trigger_tightening(self, semantic):
-        semantic.classifier.register_expected_pattern(self._expected_load())
+        semantic.register_expected_pattern(self._expected_load(), "test-operator")
         for _ in range(5):
             semantic.execute_against_boundary("cpu", 150)
         proposal = semantic.detect_and_propose_adaptation("cpu")
