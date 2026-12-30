@@ -1,6 +1,9 @@
 """
 Configuration Management for Anomaly Detection and Governance.
 
+UNUSED: the program does not read these settings, so changing them changes
+nothing. Only tests import this module.
+
 Provides:
 - Default and per-boundary detector configuration
 - Configuration validation
